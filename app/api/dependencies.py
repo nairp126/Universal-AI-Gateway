@@ -65,7 +65,7 @@ async def authenticate_api_key(
     candidates = result.scalars().all()
 
     if not candidates:
-        logger.warning(f"No active API key found with prefix '{prefix}...'")
+        logger.warning("No active API key found with prefix '%s...'", prefix)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={
@@ -83,7 +83,7 @@ async def authenticate_api_key(
 
                 if api_key.expires_at < datetime.now(timezone.utc):
                     logger.warning(
-                        f"Expired API key used: prefix='{prefix}...', id={api_key.id}"
+                        "Expired API key used: prefix='%s...', id=%s", prefix, api_key.id
                     )
                     raise HTTPException(
                         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -94,7 +94,7 @@ async def authenticate_api_key(
                     )
 
             logger.info(
-                f"API key authenticated: prefix='{prefix}...', id={api_key.id}"
+                "API key authenticated: prefix='%s...', id=%s", prefix, api_key.id
             )
             
             # Populate state for middleware (e.g. RateLimiting, BudgetManager)
@@ -105,7 +105,7 @@ async def authenticate_api_key(
             return api_key
 
     # No hash matched
-    logger.warning(f"API key verification failed for prefix '{prefix}...'")
+    logger.warning("API key verification failed for prefix '%s...'", prefix)
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail={

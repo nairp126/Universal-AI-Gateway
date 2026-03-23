@@ -94,7 +94,7 @@ class CircuitBreaker:
             success_count = await client.incr(self._key_successes)
             if success_count >= self.success_threshold:
                 await self._transition(CircuitState.CLOSED)
-                logger.info(f"Circuit '{self.name}' recovered → CLOSED")
+                logger.info("Circuit '%s' recovered → CLOSED", self.name)
         elif current_state != CircuitState.CLOSED:
             await self._transition(CircuitState.CLOSED)
 
@@ -109,14 +109,14 @@ class CircuitBreaker:
         if current_state == CircuitState.HALF_OPEN:
             # Any failure in half-open immediately reopens
             await self._transition(CircuitState.OPEN)
-            logger.warning(f"Circuit '{self.name}' failed in HALF_OPEN → OPEN")
+            logger.warning("Circuit '%s' failed in HALF_OPEN → OPEN", self.name)
         elif (
             current_state == CircuitState.CLOSED
             and failures >= self.failure_threshold
         ):
             await self._transition(CircuitState.OPEN)
             logger.warning(
-                f"Circuit '{self.name}' opened after {failures} failures"
+                "Circuit '%s' opened after %d failures", self.name, failures
             )
 
     async def reset(self) -> None:

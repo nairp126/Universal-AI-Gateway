@@ -133,34 +133,34 @@ class ContextualLogger:
         """Clear contextual information"""
         self.context.clear()
     
-    def _log_with_context(self, level: int, message: str, **kwargs):
+    def _log_with_context(self, level: int, message: str, *args, **kwargs):
         """Log message with contextual information"""
         exc_info = kwargs.pop('exc_info', None)
         extra = {**self.context, **kwargs}
         if exc_info is not None:
-            self.logger.log(level, message, extra=extra, exc_info=exc_info)
+            self.logger.log(level, message, *args, extra=extra, exc_info=exc_info)
         else:
-            self.logger.log(level, message, extra=extra)
+            self.logger.log(level, message, *args, extra=extra)
     
-    def debug(self, message: str, **kwargs):
+    def debug(self, message: str, *args, **kwargs):
         """Log debug message with context"""
-        self._log_with_context(logging.DEBUG, message, **kwargs)
+        self._log_with_context(logging.DEBUG, message, *args, **kwargs)
     
-    def info(self, message: str, **kwargs):
+    def info(self, message: str, *args, **kwargs):
         """Log info message with context"""
-        self._log_with_context(logging.INFO, message, **kwargs)
+        self._log_with_context(logging.INFO, message, *args, **kwargs)
     
-    def warning(self, message: str, **kwargs):
+    def warning(self, message: str, *args, **kwargs):
         """Log warning message with context"""
-        self._log_with_context(logging.WARNING, message, **kwargs)
+        self._log_with_context(logging.WARNING, message, *args, **kwargs)
     
-    def error(self, message: str, **kwargs):
+    def error(self, message: str, *args, **kwargs):
         """Log error message with context"""
-        self._log_with_context(logging.ERROR, message, **kwargs)
+        self._log_with_context(logging.ERROR, message, *args, **kwargs)
     
-    def critical(self, message: str, **kwargs):
+    def critical(self, message: str, *args, **kwargs):
         """Log critical message with context"""
-        self._log_with_context(logging.CRITICAL, message, **kwargs)
+        self._log_with_context(logging.CRITICAL, message, *args, **kwargs)
 
 
 def get_logger(name: str) -> ContextualLogger:

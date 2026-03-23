@@ -138,7 +138,6 @@ class CacheManager:
             try:
                 # Combine all messages to infer intent
                 prompt_text = "\n".join([m.content for m in request.messages])
-                prompt_text = "\n".join([m.content for m in request.messages])
                 prompt_embedding = await get_embedding(prompt_text)
                 
                 if prompt_embedding:
@@ -211,11 +210,12 @@ class CacheManager:
         payload = response.model_dump_json()
 
         # Enforce 1 MB size limit (Requirement 5.8)
-        if len(payload.encode("utf-8")) > MAX_CACHE_ENTRY_BYTES:
+        encoded_payload_len = len(payload.encode("utf-8"))
+        if encoded_payload_len > MAX_CACHE_ENTRY_BYTES:
             logger.warning(
                 "Cache entry for %s exceeds 1 MB limit (%d bytes); skipping.",
                 key,
-                len(payload.encode("utf-8")),
+                encoded_payload_len,
             )
             return False
 
@@ -224,7 +224,11 @@ class CacheManager:
         # Populate semantic cache asynchronously
         if success and request and self._settings.cache.semantic_cache_enabled:
             import asyncio
-            asyncio.create_task(self._set_semantic(request, response, ttl))
+            task = asyncio.create_task(self._set_semantic(request, response, ttl))
+            task.add_done_callback(
+                lambda t: logger.error("Semantic cache background task failed: %s", t.exception())
+                if not t.cancelled() and t.exception() else None
+            )
             
         return success
         

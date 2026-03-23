@@ -108,15 +108,11 @@ async def chat_completions(
         try:
             await _budget_manager.check_budget(tenant_id)
         except BudgetExceededError as e:
+            err = build_error_response("budget_exceeded", str(e), correlation_id)
             return JSONResponse(
                 status_code=402,
                 headers={"X-Correlation-ID": correlation_id},
-                content={
-                    "error": {
-                        "type": "budget_exceeded",
-                        "message": str(e)
-                    }
-                }
+                content=err.model_dump(),
             )
 
     # 2. Prompt Injection Safety Scrubbing
@@ -127,16 +123,12 @@ async def chat_completions(
             "Prompt Injection blocked [%s]: %s (pattern matched: '%s')",
             correlation_id, e, e.matched_pattern
         )
+        err = build_error_response("policy_violation", str(e), correlation_id).model_dump()
+        err["error"]["matched_pattern"] = e.matched_pattern
         return JSONResponse(
             status_code=403,
             headers={"X-Correlation-ID": correlation_id},
-            content={
-                "error": {
-                    "type": "policy_violation",
-                    "message": str(e),
-                    "matched_pattern": e.matched_pattern
-                }
-            }
+            content=err,
         )
 
     # 3. PII Redaction
@@ -149,7 +141,7 @@ async def chat_completions(
         # Check if streaming is requested (Requirement 1.4)
         if chat_request.stream:
             return await _handle_streaming(
-                chat_request, request_id, correlation_id, start_time
+                chat_request, request_id, correlation_id, start_time, tenant_id
             )
 
         # --- Cache lookup (Requirement 5.1–5.5) ---
@@ -320,6 +312,7 @@ async def _handle_streaming(
     request_id: str,
     correlation_id: str,
     start_time: float,
+    tenant_id: Optional[str] = None,
 ) -> StreamingResponse:
     """
     Handle streaming chat completion (Requirement 1.4).
@@ -327,27 +320,67 @@ async def _handle_streaming(
     Returns SSE-formatted response using the provider's stream_completion().
     """
     async def event_generator():
+        content_parts = []
+        provider_used = "unknown"
+        model_used = chat_request.model
+        
         try:
             with tracer.start_as_current_span("provider_stream_invoke") as stream_span:
                 async for chunk in _routing_engine.stream_request(
                     chat_request, request_id=request_id
                 ):
+                    if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
+                        try:
+                            data = json.loads(chunk[6:].strip())
+                            if "gateway_metadata" in data and "provider" in data["gateway_metadata"]:
+                                provider_used = data["gateway_metadata"]["provider"]
+                            if "model" in data:
+                                model_used = data["model"]
+                            if data.get("choices") and data["choices"][0].get("delta", {}).get("content"):
+                                content_parts.append(data["choices"][0]["delta"]["content"])
+                        except Exception:
+                            pass
                     yield chunk
                 yield "data: [DONE]\n\n"
         except Exception as exc:
             logger.error("Streaming failed [%s]: %s", correlation_id, exc)
-            error_data = {
-                "error": {
-                    "type": "provider_error",
-                    "message": str(exc),
-                    "correlation_id": correlation_id,
-                }
-            }
-            yield f"data: {json.dumps(error_data)}\n\n"
-
-        # Record metrics after stream completes
-        latency_ms = (time.time() - start_time) * 1000
-        metrics.record_request("streaming", latency_ms)
+            err = build_error_response("provider_error", str(exc), correlation_id)
+            yield f"data: {json.dumps(err.model_dump())}\n\n"
+        finally:
+            # 1. Reconstruct full response & Count tokens
+            final_content = "".join(content_parts)
+            prompt_tokens = count_request_tokens(chat_request)
+            from app.services.token_counter import count_text_tokens
+            completion_tokens = count_text_tokens(final_content, model_used) if final_content else 0
+            
+            # 2. Calculate cost
+            cost_data = calculate_request_cost(model_used, {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens})
+            
+            # 3. Budget Tracking
+            if tenant_id:
+                try:
+                    await _budget_manager.add_cost(tenant_id, float(cost_data["cost_usd"]))
+                except Exception as e:
+                    logger.error("Failed to update budget for tenant %s: %s", tenant_id, e)
+                    
+            # 4. Record final metrics
+            latency_ms = (time.time() - start_time) * 1000
+            metrics.record_request(provider_used, latency_ms)
+            metrics.record_cost(float(cost_data["cost_usd"]))
+            metrics.record_tokens(prompt_tokens, completion_tokens)
+            
+            # 5. Log Request
+            request_logger.log_request(
+                request_id=request_id,
+                model=model_used,
+                provider=provider_used,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=prompt_tokens + completion_tokens,
+                latency_ms=latency_ms,
+                cost_usd=Decimal(str(cost_data["cost_usd"])),
+                cache_status="MISS"
+            )
 
     return StreamingResponse(
         event_generator(),

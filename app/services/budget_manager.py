@@ -42,7 +42,7 @@ class BudgetManager:
                 return Decimal("0.00")
             return Decimal(val.decode("utf-8") if isinstance(val, bytes) else str(val))
         except Exception as e:
-            logger.error(f"Failed to retrieve budget for tenant {tenant_id}: {str(e)}")
+            logger.error("Failed to retrieve budget for tenant %s: %s", tenant_id, str(e))
             return Decimal("0.00")
 
     async def add_cost(self, tenant_id: str, cost_usd: float) -> Decimal:
@@ -59,7 +59,7 @@ class BudgetManager:
             # await self.redis.expire(key, 86400 * 30)
             return Decimal(str(new_val))
         except Exception as e:
-            logger.error(f"Failed to increment budget for tenant {tenant_id}: {str(e)}")
+            logger.error("Failed to increment budget for tenant %s: %s", tenant_id, str(e))
             return Decimal("0.00")
 
     async def check_budget(self, tenant_id: str, max_budget: Optional[Decimal] = None) -> bool:
@@ -70,11 +70,10 @@ class BudgetManager:
         limit = max_budget if max_budget is not None else self.default_budget
         current_spend = await self.get_tenant_spend(tenant_id)
         
-        print(f"DEBUG BUDGET CHECK - Tenant: {tenant_id}, Spend: {current_spend}, Limit: {limit}")
-        
         if current_spend > limit:
             logger.warning(
-                f"Tenant {tenant_id} exceeded budget. Spend: ${current_spend:.4f} / Limit: ${limit:.4f}"
+                "Tenant %s exceeded budget. Spend: $%.4f / Limit: $%.4f",
+                tenant_id, current_spend, limit
             )
             raise BudgetExceededError(f"Budget exceeded limit of ${limit:.2f}")
             
