@@ -31,6 +31,8 @@ from app.cache.cache_manager import CacheManager, generate_cache_key
 from app.services.budget_manager import BudgetManager, BudgetExceededError
 from app.services.prompt_safety import PromptSafetyScrubber, SecurityPolicyViolation
 from app.core.tracing import get_tracer
+from app.core.config import get_settings
+from app.services.pii_redactor import redact_pii
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,12 @@ _cache = CacheManager()
 
 # Singleton budget manager
 _budget_manager = BudgetManager()
+
+
+async def close_router_clients():
+    """Close HTTP clients initialized in the router."""
+    if _routing_engine:
+        await _routing_engine.close_clients()
 
 
 # Required response headers (Requirements 4.5, 5.5, 7.3)
@@ -130,6 +138,12 @@ async def chat_completions(
                 }
             }
         )
+
+    # 3. PII Redaction
+    settings = get_settings()
+    if settings.logging.log_pii_redaction:
+        for message in chat_request.messages:
+            message.content = redact_pii(message.content)
 
     try:
         # Check if streaming is requested (Requirement 1.4)

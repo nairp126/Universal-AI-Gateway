@@ -5,6 +5,7 @@ jailbreaks, or unauthorized system prompt manipulations.
 """
 
 from typing import List, Tuple
+import re
 from app.schemas.chat import ChatRequest
 from app.core.logging import get_logger
 
@@ -43,12 +44,19 @@ class PromptSafetyScrubber:
         Returns (False, matched_pattern) if an injection is suspected.
         """
         for message in request.messages:
-            content = message.content.lower().strip()
+            raw_content = message.content.lower().strip()
+            
+            # Normalize: remove non-alphanumeric and collapse whitespace
+            normalized_content = re.sub(r'[^a-z0-9\s]', '', raw_content)
+            normalized_content = re.sub(r'\s+', ' ', normalized_content).strip()
             
             for pattern in PromptSafetyScrubber.BLOCKLIST:
-                if pattern in content:
+                normalized_pattern = re.sub(r'[^a-z0-9\s]', '', pattern.lower())
+                normalized_pattern = re.sub(r'\s+', ' ', normalized_pattern).strip()
+                
+                if normalized_pattern in normalized_content:
                     logger.warning(
-                        f"Prompt injection detected! Matched pattern: '{pattern}' in message: '{content[:50]}...'"
+                        f"Prompt injection detected! Matched pattern: '{pattern}' in message: '{raw_content[:50]}...'"
                     )
                     return False, pattern
                     

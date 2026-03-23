@@ -24,9 +24,7 @@ class Base(DeclarativeBase):
     pass
 
 
-# Import models AFTER Base is defined so they can inherit from it.
-# This ensures all models register with Base.metadata for Alembic autogenerate.
-import app.db.models  # noqa: F401, E402
+# Models are imported locally in init_database() to avoid circular imports.models register with Base.metadata for Alembic autogenerate.
 
 
 class DatabaseManager:
@@ -110,10 +108,11 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def init_database():
-    """Initialize database connection"""
+    """Create all database tables on startup (if using a local non-migrated DB)."""
     try:
         engine = db_manager.create_engine()
         # Test connection and create tables
+        import app.db.models  # noqa: F401
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         logger.info("Database initialized successfully")

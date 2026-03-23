@@ -11,6 +11,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
+from collections import deque
 
 from app.providers.base import (
     ProviderAdapter,
@@ -85,7 +86,7 @@ class RoutingEngine:
 
     def __init__(self):
         self._providers: Dict[str, ProviderAdapter] = {}
-        self._decisions: List[RoutingDecision] = []
+        self._decisions = deque(maxlen=1000)
         self._init_providers()
 
     def _init_providers(self):
@@ -106,6 +107,15 @@ class RoutingEngine:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    async def close_clients(self):
+        """Close all provider HTTP clients."""
+        for provider in self._providers.values():
+            if hasattr(provider, '_client'):
+                try:
+                    await provider._client.aclose()
+                except Exception as e:
+                    logger.warning("Error closing provider %s: %s", provider.provider_name, e)
 
     def resolve_provider(self, model: Optional[str]) -> tuple:
         """
@@ -245,7 +255,8 @@ class RoutingEngine:
 
     def get_recent_decisions(self, limit: int = 100) -> List[Dict[str, Any]]:
         """Return recent routing decisions for analytics."""
-        return [d.to_dict() for d in self._decisions[-limit:]]
+        decisions_list = list(self._decisions)
+        return [d.to_dict() for d in decisions_list[-limit:]]
 
     def get_routing_stats(self) -> Dict[str, Any]:
         """Aggregate routing statistics."""

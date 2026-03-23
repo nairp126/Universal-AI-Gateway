@@ -4,6 +4,7 @@ Supports Requirements 2.2 (API key validation), 2.3 (401 errors).
 """
 
 from typing import Optional
+import secrets
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
@@ -158,7 +159,7 @@ def verify_admin_token(
             detail="Admin access is disabled because ADMIN_API_KEY is not configured.",
         )
         
-    if not x_admin_token or x_admin_token != settings.security.admin_api_key:
+    if not x_admin_token or not secrets.compare_digest(x_admin_token, settings.security.admin_api_key):
         logger.warning("Invalid admin token provided")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

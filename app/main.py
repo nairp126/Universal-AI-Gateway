@@ -6,6 +6,7 @@ Uses app/core/config.py (Pydantic Settings) as the single config source.
 """
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -45,12 +46,44 @@ def create_app() -> FastAPI:
     settings = get_settings()
     setup_logging()
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        logger.info(
+            "Starting %s v%s [%s]",
+            settings.app_name, settings.app_version, settings.environment,
+        )
+        # Initialize database connection pool (R2-1)
+        try:
+            from app.db.database import init_database
+            await init_database()
+            logger.info("Database initialized")
+        except Exception as exc:
+            logger.warning("Database init skipped (not available): %s", exc)
+
+        yield
+
+        logger.info("Shutting down %s", settings.app_name)
+        # Close database connections (R2-1)
+        try:
+            from app.db.database import close_database
+            await close_database()
+        except Exception:
+            pass
+        # Close provider HTTP clients (R2-4)
+        try:
+            from app.api.routes import close_router_clients
+            await close_router_clients()
+            logger.info("Provider HTTP clients closed")
+        except Exception:
+            pass
+
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
         description="Universal LLM Gateway — unified API for multiple LLM providers",
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
 
     # Initialize distributed tracing (Requirement R4-3)
@@ -62,10 +95,11 @@ def create_app() -> FastAPI:
     # ------------------------------------------------------------------
 
     # 5. CORS (innermost)
+    has_wildcard = "*" in settings.security.cors_origins
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.security.cors_origins,
-        allow_credentials=True,
+        allow_credentials=not has_wildcard,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -100,39 +134,7 @@ def create_app() -> FastAPI:
     # Startup / shutdown events
     # ------------------------------------------------------------------
 
-    @app.on_event("startup")
-    async def startup():
-        logger.info(
-            "Starting %s v%s [%s]",
-            settings.app_name, settings.app_version, settings.environment,
-        )
-        # Initialize database connection pool (R2-1)
-        try:
-            from app.db.database import init_database
-            await init_database()
-            logger.info("Database initialized")
-        except Exception as exc:
-            logger.warning("Database init skipped (not available): %s", exc)
-
-    @app.on_event("shutdown")
-    async def shutdown():
-        logger.info("Shutting down %s", settings.app_name)
-        # Close database connections (R2-1)
-        try:
-            from app.db.database import close_database
-            await close_database()
-        except Exception:
-            pass
-        # Close provider HTTP clients (R2-4)
-        try:
-            from app.api.routes import _routing_engine
-            if _routing_engine:
-                for provider in _routing_engine._providers.values():
-                    if hasattr(provider, '_client'):
-                        await provider._client.aclose()
-                logger.info("Provider HTTP clients closed")
-        except Exception:
-            pass
+    # Startup and shutdown events are now handled by lifespan context manager
 
     return app
 
