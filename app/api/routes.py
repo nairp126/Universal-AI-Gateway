@@ -5,6 +5,7 @@ Supports Requirements 1.1, 1.3, 1.4, 1.5, 4.5, 5.1–5.5, 7.3, 9.5.
 
 import json
 import logging
+import os
 import time
 import uuid
 from decimal import Decimal
@@ -109,7 +110,8 @@ async def chat_completions(
     # Financial Budget pre-flight check
     if tenant_id:
         try:
-            await _budget_manager.check_budget(tenant_id)
+            limit = getattr(request.state, "daily_cost_limit", None)
+            await _budget_manager.check_budget(tenant_id, max_budget=limit)
         except BudgetExceededError as e:
             err = build_error_response("budget_exceeded", str(e), correlation_id)
             return JSONResponse(
@@ -336,9 +338,13 @@ async def _handle_streaming(
         
         try:
             with tracer.start_as_current_span("provider_stream_invoke") as stream_span:
-                async for chunk in _routing_engine.stream_request(
+                stream_obj, decision = await _routing_engine.stream_request(
                     chat_request, request_id=request_id
-                ):
+                )
+                provider_used = decision.provider
+                model_used = decision.resolved_model
+                
+                async for chunk in stream_obj:
                     if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                         try:
                             data = json.loads(chunk[6:].strip())

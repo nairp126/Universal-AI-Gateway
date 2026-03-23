@@ -106,36 +106,43 @@ class RequestLogger:
 
     def __init__(self):
         self._logs: List[RequestLogEntry] = []
+        from app.db.database import db_manager
+        self._session_factory = db_manager.create_session_factory()
 
     def create_entry(self, **kwargs) -> RequestLogEntry:
         """Create a new log entry with a fresh UUID."""
         entry = RequestLogEntry(**kwargs)
         return entry
 
-    async def log_to_db(self, db: AsyncSession, entry: RequestLogEntry):
+    async def log_to_db(self, entry: RequestLogEntry):
         """Persist a log entry to PostgreSQL."""
+        # Record log entry to DB (R1.1, 15.2)
         try:
-            # Map dataclass to SQLAlchemy model
-            db_entry = RequestLog(
-                request_id=entry.request_id,
-                api_key_id=uuid.UUID(entry.api_key_id) if entry.api_key_id else None,
-                tenant_id=uuid.UUID(entry.tenant_id) if entry.tenant_id else None,
-                model=entry.model,
-                provider=entry.provider,
-                endpoint=entry.endpoint,
-                prompt_tokens=entry.prompt_tokens,
-                completion_tokens=entry.completion_tokens,
-                total_tokens=entry.total_tokens,
-                latency_ms=int(entry.latency_ms),
-                cost_usd=entry.cost_usd,
-                cache_status=entry.cache_status,
-                status_code=entry.status_code,
-                error_type=entry.error_status,
-                error_message=entry.error_message,
-                routing_decision=entry.routing_decision
-            )
-            db.add(db_entry)
-            await db.commit()
+            import uuid
+            
+            async with self._session_factory() as session:
+                # Ensure we pass UUID objects for UUID columns and dicts for JSON columns
+                db_entry = RequestLog(
+                    id=uuid.uuid4(),
+                    request_id=str(entry.request_id),
+                    api_key_id=uuid.UUID(entry.api_key_id) if isinstance(entry.api_key_id, str) else entry.api_key_id,
+                    tenant_id=uuid.UUID(entry.tenant_id) if isinstance(entry.tenant_id, str) else entry.tenant_id,
+                    model=entry.model,
+                    provider=entry.provider,
+                    endpoint=entry.endpoint,
+                    prompt_tokens=entry.prompt_tokens,
+                    completion_tokens=entry.completion_tokens,
+                    total_tokens=entry.total_tokens,
+                    latency_ms=int(entry.latency_ms),
+                    cost_usd=entry.cost_usd,
+                    cache_status=entry.cache_status,
+                    status_code=entry.status_code,
+                    error_type=entry.error_status,
+                    error_message=entry.error_message,
+                    routing_decision=entry.routing_decision.to_dict() if hasattr(entry.routing_decision, "to_dict") else entry.routing_decision
+                )
+                session.add(db_entry)
+                await session.commit()
         except Exception as e:
             logger.error("Failed to persist request log to DB: %s", e)
             # Don't re-raise; we don't want to break the request if logging fails
@@ -206,7 +213,7 @@ class RequestLogger:
         entry = self.create_entry(**kwargs)
         self.log(entry)
         if db:
-            await self.log_to_db(db, entry)
+            await self.log_to_db(entry)
         return entry
 
     def export_logs_to_s3(self) -> Dict[str, Any]:

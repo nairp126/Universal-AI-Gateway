@@ -72,6 +72,7 @@ class RoutingDecision:
             "fallback_providers": self.fallback_providers,
             "latency_ms": round(self.latency_ms, 2),
             "success": self.success,
+            "error": self.error,
         }
 
 
@@ -242,6 +243,56 @@ class RoutingEngine:
             provider=provider_name,
             status_code=503,
         )
+
+    async def stream_request(
+        self, request: ChatRequest, request_id: str
+    ) -> Tuple[Any, RoutingDecision]:
+        """
+        Route a streaming request to the appropriate provider.
+        """
+        # Mock LLM (Requirement 3.3) for testing
+        if os.getenv("MOCK_LLM", "false").lower() == "true":
+            decision = RoutingDecision(
+                request_id=request_id,
+                provider="mock",
+                resolved_model=request.model,
+                success=True,
+                reason="mock_mode_streaming"
+            )
+            
+            async def mock_generator():
+                yield b'data: {"id": "mock-stream", "choices": [{"delta": {"role": "assistant", "content": "[MOCK] "}, "index": 0}]}\n\n'
+                yield b'data: {"id": "mock-stream", "choices": [{"delta": {"content": "Streaming "}, "index": 0}]}\n\n'
+                yield b'data: {"id": "mock-stream", "choices": [{"delta": {"content": "Response"}, "index": 0}]}\n\n'
+                yield b'data: [DONE]\n\n'
+                
+            self._record_decision(decision)
+            return mock_generator(), decision
+
+        # 1. Determine base provider
+        provider_name = self.get_provider_for_model(request.model)
+        resolved_model = request.model
+        
+        # ... (Similar to route_request but for streaming)
+        provider = self.get_provider(provider_name)
+        if not provider:
+            raise ProviderError(f"No provider found for model {request.model}")
+            
+        decision = RoutingDecision(
+            request_id=request_id,
+            provider=provider_name,
+            resolved_model=resolved_model,
+        )
+        
+        try:
+            stream = await provider.stream_chat_completion(request)
+            decision.success = True
+            self._record_decision(decision)
+            return stream, decision
+        except Exception as e:
+            logger.error(f"Streaming failed for {provider_name}: {e}")
+            # Simplified fallback for streaming (can be enhanced)
+            raise ProviderError(f"Streaming failed: {e}", provider=provider_name)
 
     # ------------------------------------------------------------------
     # Decision logging (Requirement 4.4)

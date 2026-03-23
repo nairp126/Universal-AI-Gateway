@@ -84,7 +84,7 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
         # Log response
         latency_ms = int((time.time() - request.state.start_time) * 1000)
         logger.info(
-            f"{request.method} {request.url.path} → {response.status_code} ({latency_ms}ms)",
+            f"{request.method} {request.url.path} -> {response.status_code} ({latency_ms}ms)",
             request_id=request_id,
             status_code=response.status_code,
             latency_ms=latency_ms,

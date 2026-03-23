@@ -27,24 +27,30 @@ class Notifier:
         self.webhook_url = getattr(settings, "webhook_url", None)
         self._client = httpx.AsyncClient(timeout=10.0)
 
-    async def notify(
-        self, 
-        event_type: str, 
-        message: str, 
-        metadata: Optional[Dict[str, Any]] = None
-    ):
+    async def notify(self, alert_type: str, message: str, extra_data: Optional[Dict[str, Any]] = None):
         """
-        Send a notification to the configured webhook.
+        Send an alert notification via Webhook.
+        Supports Requirement 4.5.
         """
         if not self.webhook_url:
-            logger.debug(f"Notification skipped (no webhook configured): [{event_type}] {message}")
+            logger.debug("No webhook URL configured; skipping notification [%s]", alert_type)
             return
 
+        # Prepare payload
+        def clean_data(d):
+            if isinstance(d, dict):
+                return {k: clean_data(v) for k, v in d.items()}
+            elif isinstance(d, list):
+                return [clean_data(v) for v in d]
+            elif isinstance(d, (uuid.UUID, Decimal)):
+                return str(d)
+            return d
+
         payload = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "event_type": event_type,
+            "type": alert_type,
             "message": message,
-            "metadata": metadata or {},
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "data": clean_data(extra_data) if extra_data else {}
         }
 
         try:

@@ -63,6 +63,8 @@ async def authenticate_api_key(
     )
     result = await db.execute(stmt)
     candidates = result.scalars().all()
+    
+    logger.debug(f"Auth lookup: prefix='{prefix}', found {len(candidates)} candidates")
 
     if not candidates:
         logger.warning("No active API key found with prefix '%s...'", prefix)
@@ -101,8 +103,11 @@ async def authenticate_api_key(
             request.state.api_key_id = api_key.id
             request.state.tenant_id = api_key.tenant_id
             request.state.rate_limit_per_minute = api_key.rate_limit_per_minute
+            request.state.daily_cost_limit = api_key.daily_cost_limit
             
             return api_key
+        else:
+            logger.debug(f"Hash mismatch for candidate id={api_key.id}")
 
     # No hash matched
     logger.warning("API key verification failed for prefix '%s...'", prefix)
