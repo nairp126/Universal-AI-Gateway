@@ -4,10 +4,14 @@ Supports Requirements 11.1, 11.2 for configurable settings.
 """
 
 from typing import Optional, List, Dict, Any
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, field_validator
 from functools import lru_cache
 import os
+from dotenv import load_dotenv
+
+# Load .env file explicitly
+load_dotenv()
 
 
 class DatabaseSettings(BaseSettings):
@@ -69,6 +73,7 @@ class ProviderSettings(BaseSettings):
     
     openai_api_key: Optional[str] = Field(default=None, validation_alias="OPENAI_API_KEY")
     anthropic_api_key: Optional[str] = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
+    google_api_key: Optional[str] = Field(default=None, validation_alias="GOOGLE_API_KEY")
     aws_access_key_id: Optional[str] = Field(default=None, validation_alias="AWS_ACCESS_KEY_ID")
     aws_secret_access_key: Optional[str] = Field(default=None, validation_alias="AWS_SECRET_ACCESS_KEY")
     aws_region: str = Field(default="us-east-1", validation_alias="AWS_REGION")
@@ -136,6 +141,7 @@ class Settings(BaseSettings):
     debug: bool = Field(default=False, validation_alias="DEBUG")
     environment: str = Field(default="development", validation_alias="ENVIRONMENT")
     mock_llm: bool = Field(default=False, validation_alias="MOCK_LLM")
+    webhook_url: Optional[str] = Field(default=None, validation_alias="WEBHOOK_URL")
     
     # Server settings
     host: str = Field(default="0.0.0.0", validation_alias="HOST")
@@ -151,11 +157,12 @@ class Settings(BaseSettings):
     cache: CacheSettings = Field(default_factory=CacheSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        case_sensitive = False
-        extra = "ignore"
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
 
 
 @lru_cache()

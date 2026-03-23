@@ -8,11 +8,16 @@ Connected to real services: metrics, request logger, API key service.
 import logging
 from typing import Dict, Any, List
 
-from fastapi import APIRouter, Query, Depends
+from fastapi import APIRouter, Query, Depends, HTTPException, Body
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
 
 from app.services.metrics import metrics
 from app.services.request_logger import RequestLogger
+from app.services.api_key_service import get_api_key_service
 from app.api.dependencies import verify_admin_token
+from app.db.database import get_db
+from app.db.models import APIKey, Tenant
 
 logger = logging.getLogger(__name__)
 
@@ -33,13 +38,89 @@ def get_request_logger() -> RequestLogger:
 
 
 @router.get("/api-keys")
-async def list_api_keys() -> Dict[str, Any]:
-    """
-    List API keys (Requirement 2.5).
-    Returns structure from API key service.
-    """
-    # In production, query from api_key_service / database
-    return {"keys": [], "total": 0}
+async def list_api_keys(
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(default=100, ge=1, le=1000),
+) -> Dict[str, Any]:
+    """List all API keys."""
+    stmt = select(APIKey).limit(limit)
+    result = await db.execute(stmt)
+    keys = result.scalars().all()
+    
+    return {
+        "keys": [
+            {
+                "id": str(k.id),
+                "name": k.name,
+                "prefix": k.key_prefix,
+                "tenant_id": str(k.tenant_id),
+                "is_active": k.is_active,
+                "expires_at": k.expires_at.isoformat() if k.expires_at else None,
+            }
+            for k in keys
+        ],
+        "total": len(keys)
+    }
+
+@router.post("/api-keys")
+async def create_api_key(
+    tenant_id: str = Body(...),
+    name: str = Body(...),
+    rate_limit: int = Body(default=60),
+    db: AsyncSession = Depends(get_db),
+    service = Depends(get_api_key_service),
+) -> Dict[str, Any]:
+    """Create a new API key."""
+    try:
+        raw_key, key_obj = await service.create_key(
+            db=db,
+            tenant_id=uuid.UUID(tenant_id),
+            name=name,
+            rate_limit_per_minute=rate_limit,
+        )
+        return {
+            "id": str(key_obj.id),
+            "name": key_obj.name,
+            "raw_key": raw_key,
+            "prefix": key_obj.key_prefix,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@router.post("/api-keys/{key_id}/rotate")
+async def rotate_api_key(
+    key_id: str,
+    db: AsyncSession = Depends(get_db),
+    service = Depends(get_api_key_service),
+) -> Dict[str, Any]:
+    """Rotate an API key."""
+    try:
+        raw_key, new_key = await service.rotate_key(
+            db=db,
+            key_id=uuid.UUID(key_id),
+        )
+        return {
+            "new_id": str(new_key.id),
+            "new_raw_key": raw_key,
+            "old_id": key_id,
+            "status": "rotated"
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@router.delete("/api-keys/{key_id}")
+async def revoke_api_key(
+    key_id: str,
+    db: AsyncSession = Depends(get_db),
+    service = Depends(get_api_key_service),
+) -> Dict[str, Any]:
+    """Revoke (deactivate) an API key."""
+    success = await service.deactivate_key(db, uuid.UUID(key_id))
+    if not success:
+        raise HTTPException(status_code=404, detail="API key not found")
+    return {"status": "success", "message": f"API key {key_id} deactivated"}
 
 
 @router.get("/analytics")

@@ -18,8 +18,10 @@ try:
 except ImportError:
     boto3 = None
 
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.services.pii_redactor import redact_pii
+from app.db.models import RequestLog
 
 logger = logging.getLogger(__name__)
 
@@ -110,23 +112,47 @@ class RequestLogger:
         entry = RequestLogEntry(**kwargs)
         return entry
 
+    async def log_to_db(self, db: AsyncSession, entry: RequestLogEntry):
+        """Persist a log entry to PostgreSQL."""
+        try:
+            # Map dataclass to SQLAlchemy model
+            db_entry = RequestLog(
+                request_id=entry.request_id,
+                api_key_id=uuid.UUID(entry.api_key_id) if entry.api_key_id else None,
+                tenant_id=uuid.UUID(entry.tenant_id) if entry.tenant_id else None,
+                model=entry.model,
+                provider=entry.provider,
+                endpoint=entry.endpoint,
+                prompt_tokens=entry.prompt_tokens,
+                completion_tokens=entry.completion_tokens,
+                total_tokens=entry.total_tokens,
+                latency_ms=int(entry.latency_ms),
+                cost_usd=entry.cost_usd,
+                cache_status=entry.cache_status,
+                status_code=entry.status_code,
+                error_type=entry.error_status,
+                error_message=entry.error_message,
+                routing_decision=entry.routing_decision
+            )
+            db.add(db_entry)
+            await db.commit()
+        except Exception as e:
+            logger.error("Failed to persist request log to DB: %s", e)
+            # Don't re-raise; we don't want to break the request if logging fails
+
     def log(self, entry: RequestLogEntry) -> RequestLogEntry:
         """
-        Persist a log entry (with PII redaction).
-
-        Redacts PII from error_message before storage.
+        Persist a log entry to memory (with PII redaction).
         """
-        # Redact PII in free-text fields (Requirement 6.4)
         if entry.error_message:
             entry.error_message = redact_pii(entry.error_message)
 
         self._logs.append(entry)
         logger.info(
-            "Request logged: id=%s model=%s provider=%s cache=%s latency=%.1fms cost=%s",
+            "Request logged (memory): id=%s model=%s provider=%s latency=%.1fms cost=%s",
             entry.request_id,
             entry.model,
             entry.provider,
-            entry.cache_status,
             entry.latency_ms,
             entry.cost_usd,
         )
@@ -168,12 +194,20 @@ class RequestLogger:
 
     def log_request(self, **kwargs) -> RequestLogEntry:
         """
-        Convenience method: create and persist a log entry in one call.
-
-        Accepts all RequestLogEntry fields as keyword arguments.
+        Sync convenience method for testing.
         """
         entry = self.create_entry(**kwargs)
         return self.log(entry)
+
+    async def log_request_async(self, db: Optional[AsyncSession] = None, **kwargs) -> RequestLogEntry:
+        """
+        Async convenience method: create and persist a log entry (memory + DB if provided).
+        """
+        entry = self.create_entry(**kwargs)
+        self.log(entry)
+        if db:
+            await self.log_to_db(db, entry)
+        return entry
 
     def export_logs_to_s3(self) -> Dict[str, Any]:
         """

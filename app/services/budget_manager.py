@@ -9,6 +9,7 @@ from decimal import Decimal
 from app.cache.redis import get_redis
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.services.notifier import get_notifier
 
 logger = get_logger(__name__)
 
@@ -70,11 +71,27 @@ class BudgetManager:
         limit = max_budget if max_budget is not None else self.default_budget
         current_spend = await self.get_tenant_spend(tenant_id)
         
+        notifier = get_notifier()
+        
+        # 100% Alert
         if current_spend > limit:
+            await notifier.notify(
+                "BUDGET_EXCEEDED",
+                f"Tenant {tenant_id} has exceeded their budget of ${limit:.2f}",
+                {"tenant_id": tenant_id, "spend": float(current_spend), "limit": float(limit)}
+            )
             logger.warning(
                 "Tenant %s exceeded budget. Spend: $%.4f / Limit: $%.4f",
                 tenant_id, current_spend, limit
             )
             raise BudgetExceededError(f"Budget exceeded limit of ${limit:.2f}")
+            
+        # 80% Warning (Simplified logic - in production use a Redis flag to avoid spamming)
+        if current_spend > (limit * Decimal("0.8")):
+            await notifier.notify(
+                "BUDGET_WARNING",
+                f"Tenant {tenant_id} reached 80% of budget (${current_spend:.2f} / ${limit:.2f})",
+                {"tenant_id": tenant_id, "spend": float(current_spend), "limit": float(limit)}
+            )
             
         return True

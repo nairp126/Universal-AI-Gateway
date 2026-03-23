@@ -18,6 +18,9 @@ WORKDIR /app
 COPY --from=builder /install /usr/local
 RUN pip install --no-cache-dir setuptools
 
+# Non-root user
+RUN useradd --create-home appuser
+
 # Copy application code
 COPY --chown=appuser:appuser app/ ./app/
 COPY --chown=appuser:appuser alembic.ini* ./
@@ -27,8 +30,6 @@ COPY --chown=appuser:appuser run.py .
 # Use a wildcard so the build doesn't fail if it's missing
 COPY --chown=appuser:appuser migration[s]/ ./migrations/
 
-# Non-root user
-RUN useradd --create-home appuser
 USER appuser
 
 # Environment defaults

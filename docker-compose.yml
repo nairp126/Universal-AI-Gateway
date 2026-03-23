@@ -12,6 +12,8 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks:
+      - gateway-network
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U postgres" ]
       interval: 10s
@@ -25,6 +27,8 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    networks:
+      - gateway-network
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s
@@ -37,6 +41,8 @@ services:
     ports:
       - "16686:16686" # UI
       - "4417:4317" # OTLP gRPC (Host port shifted to 4417 to avoid WSL conflict)
+    networks:
+      - gateway-network
     environment:
       - COLLECTOR_OTLP_ENABLED=true
 
@@ -75,7 +81,13 @@ services:
     volumes:
       - ./app:/app/app
       - ./.env:/app/.env
+    networks:
+      - gateway-network
     command: [ "python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload" ]
+
+networks:
+  gateway-network:
+    driver: bridge
 
 volumes:
   postgres_data:

@@ -53,6 +53,19 @@ PROVIDER_PRICING: Dict[str, Dict[str, Dict[str, Decimal]]] = {
         "input": Decimal("0.22"),
         "output": Decimal("0.22"),
     },
+    # Gemini models
+    "gemini-1.5-pro": {
+        "input": Decimal("1.25"),
+        "output": Decimal("3.75"),
+    },
+    "gemini-1.5-flash": {
+        "input": Decimal("0.075"),
+        "output": Decimal("0.30"),
+    },
+    "gemini-1.0-pro": {
+        "input": Decimal("0.50"),
+        "output": Decimal("1.50"),
+    },
 }
 
 ONE_MILLION = Decimal("1000000")

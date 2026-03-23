@@ -24,6 +24,7 @@ _provider_circuits: Dict[str, CircuitBreaker] = {
     "openai": CircuitBreaker("openai"),
     "anthropic": CircuitBreaker("anthropic"),
     "bedrock": CircuitBreaker("bedrock"),
+    "google": CircuitBreaker("google"),
 }
 
 
@@ -48,19 +49,36 @@ async def health_check() -> Dict[str, Any]:
     provider_health = {}
     all_providers_healthy = True
     for name, cb in circuits.items():
-        status = await cb.get_status()
-        is_avail = await cb.is_available()
-        provider_health[name] = {
-            "status": "healthy" if is_avail else "unhealthy",
-            "circuit_state": status["state"],
-            "failure_count": status["failure_count"],
-        }
-        if not is_avail:
+        try:
+            status = await cb.get_status()
+            is_avail = await cb.is_available()
+            provider_health[name] = {
+                "status": "healthy" if is_avail else "unhealthy",
+                "circuit_state": status["state"],
+                "failure_count": status["failure_count"],
+            }
+            if not is_avail:
+                all_providers_healthy = False
+        except Exception as e:
+            logger.error(f"Health check failed for circuit '{name}': {e}")
+            provider_health[name] = {
+                "status": "degraded",
+                "error": str(e)
+            }
             all_providers_healthy = False
 
     # Check database and cache health
-    db_healthy = await db_manager.health_check()
-    cache_healthy = await redis_manager.health_check()
+    try:
+        db_healthy = await db_manager.health_check()
+    except Exception as e:
+        logger.error(f"Health check failed for database: {e}")
+        db_healthy = False
+
+    try:
+        cache_healthy = await redis_manager.health_check()
+    except Exception as e:
+        logger.error(f"Health check failed for cache: {e}")
+        cache_healthy = False
 
     # Determine overall status
     overall = "healthy" if (all_providers_healthy and db_healthy and cache_healthy) else "degraded"

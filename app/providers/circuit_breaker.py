@@ -13,6 +13,7 @@ from enum import Enum
 from typing import Optional
 
 from app.core.logging import get_logger
+from app.services.notifier import get_notifier
 
 logger = get_logger(__name__)
 
@@ -130,6 +131,14 @@ class CircuitBreaker:
     async def _transition(self, new_state: CircuitState) -> None:
         client = redis_manager.get_client()
         await client.set(self._key_state, new_state.value)
+        
+        # Alert on state transition
+        await get_notifier().notify(
+            "CIRCUIT_STATE_CHANGE",
+            f"Provider circuit '{self.name}' transitioned to {new_state.value.upper()}",
+            {"provider": self.name, "state": new_state.value}
+        )
+
         if new_state == CircuitState.CLOSED:
             await client.set(self._key_failures, 0)
             await client.set(self._key_successes, 0)

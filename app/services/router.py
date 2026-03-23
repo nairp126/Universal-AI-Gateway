@@ -22,6 +22,7 @@ from app.providers.base import (
 from app.providers.openai_provider import OpenAIProvider
 from app.providers.anthropic_provider import AnthropicProvider
 from app.providers.bedrock_provider import BedrockProvider
+from app.providers.google_provider import GoogleProvider
 from app.schemas.chat import ChatRequest, ChatResponse
 
 logger = logging.getLogger(__name__)
@@ -31,15 +32,17 @@ DEFAULT_MODEL = "gpt-4o"
 
 # Fallback chains: if the primary provider fails, try these in order (Requirement 4.3)
 FALLBACK_CHAINS: Dict[str, List[str]] = {
-    "openai": ["anthropic", "bedrock"],
-    "anthropic": ["openai", "bedrock"],
-    "bedrock": ["openai", "anthropic"],
+    "openai": ["anthropic", "google", "bedrock"],
+    "anthropic": ["openai", "google", "bedrock"],
+    "google": ["openai", "anthropic", "bedrock"],
+    "bedrock": ["openai", "anthropic", "google"],
 }
 
 # Default model per provider (used during fallback)
 PROVIDER_DEFAULT_MODELS: Dict[str, str] = {
     "openai": "gpt-4o",
     "anthropic": "claude-3-5-sonnet-20241022",
+    "google": "gemini-1.5-flash",
     "bedrock": "bedrock/claude-3-5-sonnet",
 }
 
@@ -103,6 +106,10 @@ class RoutingEngine:
             self._providers["bedrock"] = BedrockProvider()
         except Exception as e:
             logger.warning("Failed to init Bedrock provider: %s", e)
+        try:
+            self._providers["google"] = GoogleProvider()
+        except Exception as e:
+            logger.warning("Failed to init Google provider: %s", e)
 
     # ------------------------------------------------------------------
     # Public API

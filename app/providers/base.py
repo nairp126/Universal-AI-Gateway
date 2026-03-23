@@ -30,6 +30,10 @@ MODEL_PROVIDER_MAP: Dict[str, str] = {
     "bedrock/claude-3-5-haiku": "bedrock",
     "bedrock/llama-3-70b": "bedrock",
     "bedrock/llama-3-8b": "bedrock",
+    # Google Gemini models
+    "gemini-1.5-pro": "google",
+    "gemini-1.5-flash": "google",
+    "gemini-1.0-pro": "google",
 }
 
 

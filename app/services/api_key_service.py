@@ -6,9 +6,12 @@ Supports Requirements 2.1 (key generation), 2.2 (validation),
 
 import secrets
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
-from typing import Optional, List
+from typing import Optional, List, Tuple
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, update
+from app.db.models import APIKey
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError, VerificationError, InvalidHashError
@@ -130,6 +133,91 @@ class APIKeyService:
             "daily_cost_limit": daily_cost_limit,
             "allowed_models": allowed_models or [],
         }
+
+    async def create_key(
+        self,
+        db: AsyncSession,
+        tenant_id: uuid.UUID,
+        name: str,
+        rate_limit_per_minute: int = 60,
+        daily_cost_limit: Optional[Decimal] = None,
+        allowed_models: Optional[List[str]] = None,
+        expires_in_days: Optional[int] = None,
+    ) -> Tuple[str, APIKey]:
+        """Create a new API key in the database."""
+        key_data = self.create_key_data(
+            tenant_id=tenant_id,
+            name=name,
+            rate_limit_per_minute=rate_limit_per_minute,
+            daily_cost_limit=daily_cost_limit,
+            allowed_models=allowed_models,
+        )
+        
+        expires_at = None
+        if expires_in_days:
+            expires_at = datetime.now(timezone.utc) + timedelta(days=expires_in_days)
+            
+        new_key = APIKey(
+            tenant_id=key_data["tenant_id"],
+            key_prefix=key_data["key_prefix"],
+            key_hash=key_data["key_hash"],
+            name=key_data["name"],
+            rate_limit_per_minute=key_data["rate_limit_per_minute"],
+            daily_cost_limit=key_data["daily_cost_limit"],
+            allowed_models=key_data["allowed_models"],
+            expires_at=expires_at,
+        )
+        
+        db.add(new_key)
+        await db.commit()
+        await db.refresh(new_key)
+        
+        return key_data["raw_key"], new_key
+
+    async def deactivate_key(self, db: AsyncSession, key_id: uuid.UUID) -> bool:
+        """Deactivate an API key."""
+        stmt = (
+            update(APIKey)
+            .where(APIKey.id == key_id)
+            .values(is_active=False)
+        )
+        result = await db.execute(stmt)
+        await db.commit()
+        return result.rowcount > 0
+
+    async def rotate_key(
+        self,
+        db: AsyncSession,
+        key_id: uuid.UUID,
+        expires_in_days: Optional[int] = None,
+    ) -> Tuple[str, APIKey]:
+        """
+        Rotate an API key.
+        Deactivates the old key and creates a new one with the same settings.
+        """
+        # 1. Fetch old key settings
+        stmt = select(APIKey).where(APIKey.id == key_id)
+        result = await db.execute(stmt)
+        old_key = result.scalar_one_or_none()
+        
+        if not old_key:
+            raise ValueError(f"API key {key_id} not found")
+            
+        # 2. Deactivate old key
+        old_key.is_active = False
+        
+        # 3. Create new key with same settings
+        raw_key, new_key = await self.create_key(
+            db=db,
+            tenant_id=old_key.tenant_id,
+            name=f"{old_key.name} (Rotated)",
+            rate_limit_per_minute=old_key.rate_limit_per_minute,
+            daily_cost_limit=old_key.daily_cost_limit,
+            allowed_models=old_key.allowed_models,
+            expires_in_days=expires_in_days,
+        )
+        
+        return raw_key, new_key
 
 
 # Module-level singleton for convenience

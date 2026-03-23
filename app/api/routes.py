@@ -10,9 +10,11 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException, Depends
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.database import get_db
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.error_handler import (
     build_error_response,
@@ -89,6 +91,7 @@ GATEWAY_HEADERS = {
 async def chat_completions(
     chat_request: ChatRequest,
     request: Request,
+    db: AsyncSession = Depends(get_db),
 ) -> JSONResponse:
     """
     OpenAI-compatible chat completions endpoint (Requirement 1.1).
@@ -141,7 +144,7 @@ async def chat_completions(
         # Check if streaming is requested (Requirement 1.4)
         if chat_request.stream:
             return await _handle_streaming(
-                chat_request, request_id, correlation_id, start_time, tenant_id
+                chat_request, request_id, correlation_id, start_time, db, tenant_id
             )
 
         # --- Cache lookup (Requirement 5.1–5.5) ---
@@ -270,14 +273,20 @@ async def chat_completions(
         )
 
         # Log request (Requirement 6.1–6.4)
-        request_logger.log_request(
+        await request_logger.log_request_async(
+            db=db,
+            request_id=request_id,
             model=response.model,
             provider=decision.provider,
             prompt_tokens=cost_data["prompt_tokens"],
             completion_tokens=cost_data["completion_tokens"],
+            total_tokens=cost_data["total_tokens"],
             latency_ms=latency_ms,
-            cost_usd=float(cost_data["cost_usd"]),
+            cost_usd=cost_data["cost_usd"],
             cache_status=cache_status,
+            api_key_id=getattr(request.state, "api_key_id", None),
+            tenant_id=tenant_id,
+            routing_decision=decision.to_dict()
         )
 
         return JSONResponse(content=response_data, headers=headers)
@@ -312,6 +321,7 @@ async def _handle_streaming(
     request_id: str,
     correlation_id: str,
     start_time: float,
+    db: AsyncSession,
     tenant_id: Optional[str] = None,
 ) -> StreamingResponse:
     """
@@ -370,7 +380,8 @@ async def _handle_streaming(
             metrics.record_tokens(prompt_tokens, completion_tokens)
             
             # 5. Log Request
-            request_logger.log_request(
+            await request_logger.log_request_async(
+                db=db,
                 request_id=request_id,
                 model=model_used,
                 provider=provider_used,
@@ -379,7 +390,8 @@ async def _handle_streaming(
                 total_tokens=prompt_tokens + completion_tokens,
                 latency_ms=latency_ms,
                 cost_usd=Decimal(str(cost_data["cost_usd"])),
-                cache_status="MISS"
+                cache_status="MISS",
+                tenant_id=tenant_id
             )
 
     return StreamingResponse(

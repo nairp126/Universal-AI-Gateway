@@ -64,7 +64,7 @@ class RedisManager:
             client = self.get_client()
             await client.ping()
             return True
-        except (RedisError, ConnectionError) as e:
+        except Exception as e:
             logger.error(f"Redis health check failed: {e}")
             return False
     
