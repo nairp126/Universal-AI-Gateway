@@ -29,9 +29,22 @@ docker-compose up -d
 
 ### 4. Install Dependencies
 
+You can use the provided bootstrap script to set up your virtual environment and install all dependencies:
+
 ```bash
-pip install -r requirements.txt
-pip install -r requirements-dev.txt
+# Windows
+.\scripts\bootstrap.ps1
+
+# Linux/macOS
+bash scripts/bootstrap.sh
+```
+
+### 5. Interactive Setup
+
+Run the admin setup walkthrough to create your first tenant and API key:
+
+```bash
+python scripts/cli.py setup
 ```
 
 ---
@@ -53,6 +66,6 @@ To test the racing logic without hitting real APIs, set `MOCK_LLM=true` in your 
 ## 🏗️ Contribution Workflow
 
 1. **Branching**: Create a feature branch from `main` (e.g., `feature/awesome-new-routing`).
-2. **Linting**: Ensure code follows PEP 8.
-3. **Tests**: All 125+ existing tests must pass before submitting a PR.
+2. **Linting**: Ensure code follows PEP 8 (we use `ruff`).
+3. **Tests**: All 350+ existing tests must pass before submitting a PR.
 4. **Docs**: Update the relevant `docs/` files if your change modifies API behavior or architecture.

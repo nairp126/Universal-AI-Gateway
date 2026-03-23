@@ -57,11 +57,13 @@ Copy `.env.example` to `.env` and add your API keys. For testing without spendin
 
 ## 📬 Pull Request Process
 
-1. Ensure all tests pass and linting is clean.
-2. Update the `README.md` or `docs/` if you've added new functionality.
-3. Submit your PR against the `main` branch.
-4. Reference any related issues (e.g., `Closes #123`).
-5. One of the maintainers will review your code within 1-2 business days.
+1. Fork and create a branch.
+2. Ensure `ruff check .` passes (Linting).
+3. Ensure `pytest` passes (**350+ tests**).
+4. Update relevant documentation in `docs/` if you've added new functionality.
+5. Submit your PR against the `main` branch.
+6. Reference any related issues (e.g., `Closes #123`).
+7. One of the maintainers will review your code within 1-2 business days.
 
 ---
 

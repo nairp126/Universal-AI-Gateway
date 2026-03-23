@@ -12,7 +12,7 @@
 
 ---
 
-### *Seamlessly bridge the gap between your apps and OpenAI, Anthropic, & AWS Bedrock.*
+### *Seamlessly bridge the gap between your apps and OpenAI, Anthropic, Google Gemini & AWS Bedrock.*
 
 [**Explore Technical Docs**](docs/README.md) • [**Usage Guide**](docs/USAGE_GUIDE.md) • [**API Reference**](docs/API_REFERENCE.md)
 
@@ -29,7 +29,8 @@
 - 💰 **Financial Budgeting**: Tenant-level daily USD spend limits and live cost tracking.
 - 🚥 **Distributed Resilience**: Circuit breaker patterns to isolate vendor outages.
 - 📊 **Observability Core**: Built-in OpenTelemetry tracing, Prometheus metrics, and structured JSON logs.
-- 🔑 **Enterprise Security**: Argon2id key hashing and multi-tenant isolation.
+- 🔑 **Enterprise Security**: Argon2id key hashing, constant-time authentication, and PII redaction.
+- 🎛️ **Admin Suite**: Powerful interactive CLI for tenant lifecycle and real-time statistics.
 
 ---
 
@@ -79,6 +80,7 @@ graph LR
     end
     Router --> OAI[OpenAI]
     Router --> ANT[Anthropic]
+    Router --> GEM[Google Gemini]
     Router --> AWS[AWS Bedrock]
 ```
 

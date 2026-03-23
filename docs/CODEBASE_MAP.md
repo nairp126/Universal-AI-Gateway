@@ -9,8 +9,8 @@ A technical directory of the Universal LLM Gateway codebase to assist developers
 | `main.py` | App Entrypoint | FastAPI application factory, middleware wiring. |
 | `api/` | Route Handlers | `/v1/chat/completions`, `/health`, `/admin` endpoints. |
 | `middleware/` | Ingress Filters | Auth, Rate Limiting, Security Headers, Error Handling. |
-| `services/` | Business Logic | Router, Ensembler, Budget Manager, PII Redactor. |
-| `providers/` | Adapter Layer | OpenAI, Anthropic, Bedrock adapters; Circuit Breaker. |
+| `services/` | Business Logic | Router, Ensembler, Budget Manager, PII Redactor, **Notifier**. |
+| `providers/` | Adapter Layer | OpenAI, Anthropic, **Gemini**, Bedrock adapters; Circuit Breaker. |
 | `cache/` | Caching Logic | Redis exact-match and RediSearch semantic caching. |
 | `db/` | Persistence | SQLAlchemy models and database connection manager. |
 | `schemas/` | Validation | Pydantic models for request/response validation. |
@@ -27,6 +27,7 @@ A technical directory of the Universal LLM Gateway codebase to assist developers
 | `test_providers.py` | Logic | Comprehensive adapter and circuit breaker unit tests. |
 | `test_gateway_features.py` | Functional | Verification of cache, routing, and enterprise features. |
 | `conftest.py` | Fixtures | Shared test dependencies and mock configurations. |
+| `scripts/e2e_test_requests.py` | E2E | Unified end-to-end regression test suite (350+ scenarios). |
 
 ---
 
@@ -45,5 +46,6 @@ A technical directory of the Universal LLM Gateway codebase to assist developers
 | `docs/` | Comprehensive technical documentation hub. |
 | `k8s/` | Kubernetes manifests for production deployment. |
 | `monitoring/` | Monitoring configurations (OpenTelemetry, metrics). |
-| `scripts/` | Miscellaneous utility and maintenance scripts. |
+| `scripts/` | Admin Tools & Bootstrap scripts (Requirements 13.5, 15.2). |
+| `charts/` | Helm Chart for Kubernetes deployment (Requirements 18.2). |
 | `migrations/` | Database version control (Alembic). |
