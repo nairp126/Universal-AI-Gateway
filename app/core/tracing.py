@@ -11,6 +11,18 @@ logger = logging.getLogger(__name__)
 
 def setup_tracing(app):
     """Initialize OpenTelemetry distributed tracing."""
+    # Monkey-patch FastAPI's _IncludedRouter to prevent OpenTelemetry path lookup crash (AttributeError)
+    try:
+        from fastapi.routing import _IncludedRouter
+        if not hasattr(_IncludedRouter, "path"):
+            @property
+            def _included_router_path(self):
+                return self.include_context.prefix
+            _IncludedRouter.path = _included_router_path
+            logger.info("Monkey-patched fastapi.routing._IncludedRouter with path property to support OpenTelemetry.")
+    except Exception as exc:
+        logger.debug("Failed to patch _IncludedRouter: %s", exc)
+
     enable_tracing = os.getenv("ENABLE_TRACING", "true").lower() == "true"
     
     resource = Resource.create({

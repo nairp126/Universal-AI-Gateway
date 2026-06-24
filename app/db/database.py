@@ -108,14 +108,24 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def init_database():
-    """Create all database tables on startup (if using a local non-migrated DB)."""
+    """Create all database tables on startup (only in non-production environments)."""
     try:
         engine = db_manager.create_engine()
-        # Test connection and create tables
+        # Test connection
+        if await db_manager.health_check():
+            logger.info("Database connection verified successfully")
+        else:
+            raise Exception("Database connection health check failed")
+            
+        settings = get_settings()
+        if settings.environment == "production":
+            logger.info("Skipping metadata create_all in production. Use Alembic migrations.")
+            return
+
         import app.db.models  # noqa: F401
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-        logger.info("Database initialized successfully")
+        logger.info("Database metadata schema applied successfully")
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
         raise

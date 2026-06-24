@@ -4,9 +4,11 @@ Supports Requirement 12 (Alerting and Monitoring).
 """
 
 import json
+import uuid
 import asyncio
 from typing import Dict, Any, Optional
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import httpx
 
@@ -56,9 +58,9 @@ class Notifier:
         try:
             resp = await self._client.post(self.webhook_url, json=payload)
             resp.raise_for_status()
-            logger.info(f"Notification sent successfully: {event_type}")
+            logger.info(f"Notification sent successfully: {alert_type}")
         except Exception as e:
-            logger.error(f"Failed to send notification [{event_type}]: {e}")
+            logger.error(f"Failed to send notification [{alert_type}]: {e}")
 
     async def close(self):
         await self._client.aclose()

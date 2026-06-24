@@ -53,6 +53,7 @@ class TokenBucketRateLimiter:
 
     def __init__(self, redis: Optional[RedisManager] = None):
         self._redis = redis or redis_manager
+        self._local_buckets = {}
 
     # ------------------------------------------------------------------
     # Per-API-key check  (Requirement 7.1, 7.4)
@@ -121,45 +122,55 @@ class TokenBucketRateLimiter:
         """
         Lazy-refill token bucket stored in two Redis keys:
             ``{bucket_key}``       → current token count
-            ``{bucket_key}:last``  → last refill epoch
+            ``{bucket_key}:last``  – last refill epoch
+
+        Uses an atomic Lua script to prevent concurrency race conditions.
         """
         now = time.time()
         client = self._redis.get_client()
 
+        lua_script = """
+        local bucket_key = KEYS[1]
+        local capacity = tonumber(ARGV[1])
+        local refill_rate = tonumber(ARGV[2])
+        local now = tonumber(ARGV[3])
+
+        local tokens_raw = redis.call('get', bucket_key)
+        local last_raw = redis.call('get', bucket_key .. ':last')
+
+        local tokens = capacity
+        local last_refill = now
+
+        if tokens_raw then
+            tokens = tonumber(tokens_raw)
+        end
+        if last_raw then
+            last_refill = tonumber(last_raw)
+        end
+
+        local elapsed = now - last_refill
+        if elapsed > 0 then
+            tokens = math.min(capacity, tokens + (elapsed * refill_rate))
+        end
+
+        local allowed = 0
+        if tokens >= 1.0 then
+            tokens = tokens - 1.0
+            allowed = 1
+        end
+
+        redis.call('set', bucket_key, tostring(tokens))
+        redis.call('set', bucket_key .. ':last', tostring(now))
+        redis.call('expire', bucket_key, 120)
+        redis.call('expire', bucket_key .. ':last', 120)
+
+        return {allowed, tostring(tokens)}
+        """
+
         try:
-            # Read current state
-            pipe = client.pipeline()
-            pipe.get(bucket_key)
-            pipe.get(f"{bucket_key}:last")
-            tokens_raw, last_raw = await pipe.execute()
-
-            if tokens_raw is None:
-                # First request — initialise at full capacity
-                tokens = float(capacity)
-                last_refill = now
-            else:
-                tokens = float(tokens_raw)
-                last_refill = float(last_raw) if last_raw else now
-
-            # Lazy refill
-            elapsed = now - last_refill
-            tokens = min(capacity, tokens + elapsed * refill_rate)
-
-            # Attempt to consume
-            if tokens >= 1.0:
-                tokens -= 1.0
-                allowed = True
-            else:
-                allowed = False
-
-            # Persist state
-            pipe2 = client.pipeline()
-            pipe2.set(bucket_key, str(tokens))
-            pipe2.set(f"{bucket_key}:last", str(now))
-            # Auto-expire keys after 2 minutes of inactivity
-            pipe2.expire(bucket_key, 120)
-            pipe2.expire(f"{bucket_key}:last", 120)
-            await pipe2.execute()
+            res = await client.eval(lua_script, 1, bucket_key, capacity, refill_rate, now)
+            allowed = bool(res[0])
+            tokens = float(res[1])
 
             remaining = max(0, int(tokens))
             reset_at = now + ((capacity - tokens) / refill_rate if refill_rate > 0 else 60)
@@ -174,14 +185,46 @@ class TokenBucketRateLimiter:
             )
 
         except Exception as exc:
-            logger.error("Rate limit check failed for %s: %s", bucket_key, exc)
-            # Fail open — allow the request if Redis is down
-            return RateLimitResult(
-                allowed=True,
-                limit=int(capacity),
-                remaining=int(capacity),
-                reset_at=now + 60,
-            )
+            logger.warning("Redis rate limit check failed for %s: %s; falling back to in-memory check", bucket_key, exc)
+            return self._consume_local_token(bucket_key, capacity, refill_rate, now)
+
+    def _consume_local_token(
+        self,
+        bucket_key: str,
+        capacity: float,
+        refill_rate: float,
+        now: float,
+    ) -> RateLimitResult:
+        """Local in-memory token bucket fallback when Redis is unreachable."""
+        state = self._local_buckets.get(bucket_key)
+        if state is None:
+            tokens = float(capacity)
+            last_refill = now
+        else:
+            tokens, last_refill = state
+
+        elapsed = now - last_refill
+        if elapsed > 0:
+            tokens = min(capacity, tokens + (elapsed * refill_rate))
+
+        allowed = False
+        if tokens >= 1.0:
+            tokens -= 1.0
+            allowed = True
+
+        self._local_buckets[bucket_key] = (tokens, now)
+
+        remaining = max(0, int(tokens))
+        reset_at = now + ((capacity - tokens) / refill_rate if refill_rate > 0 else 60)
+        retry_after = None if allowed else max(1, int(1.0 / refill_rate)) if refill_rate > 0 else 60
+
+        return RateLimitResult(
+            allowed=allowed,
+            limit=int(capacity),
+            remaining=remaining,
+            reset_at=reset_at,
+            retry_after=retry_after,
+        )
 
     # ------------------------------------------------------------------
     # Admin helpers  (Requirement 7.5)

@@ -48,6 +48,34 @@ class FakeRedisClient:
             self._store.pop(k, None)
         return len(keys)
 
+    async def eval(self, script, numkeys, bucket_key, capacity, refill_rate, now):
+        tokens_raw = self._store.get(bucket_key)
+        last_raw = self._store.get(f"{bucket_key}:last")
+
+        tokens = float(capacity)
+        last_refill = float(now)
+
+        if tokens_raw is not None:
+            tokens = float(tokens_raw)
+        if last_raw is not None:
+            last_refill = float(last_raw)
+
+        elapsed = float(now) - last_refill
+        if elapsed > 0:
+            tokens = min(float(capacity), tokens + elapsed * float(refill_rate))
+
+        allowed = 0
+        if tokens >= 1.0:
+            tokens -= 1.0
+            allowed = 1
+
+        self._store[bucket_key] = str(tokens)
+        self._store[f"{bucket_key}:last"] = str(now)
+        self._expiry[bucket_key] = 120
+        self._expiry[f"{bucket_key}:last"] = 120
+
+        return [allowed, str(tokens)]
+
     def pipeline(self):
         return FakePipeline(self)
 
@@ -288,3 +316,28 @@ class TestGlobalRateLimitProperty:
 
         denied = await limiter.check_global_limit(rate_per_minute=rate)
         assert denied.allowed is False
+
+
+class TestRateLimiterFallback:
+
+    @pytest.mark.asyncio
+    async def test_fallback_when_redis_fails(self):
+        """Verify rate limiter falls back to in-memory rate limiting when Redis raises an exception."""
+        mock_client = MagicMock()
+        mock_client.eval = AsyncMock(side_effect=Exception("Redis connection error"))
+        
+        mock_redis = MagicMock()
+        mock_redis.get_client = MagicMock(return_value=mock_client)
+        
+        limiter = TokenBucketRateLimiter(redis=mock_redis)
+        
+        # Initial requests allowed (capacity = rate + burst = 2 + 0 = 2)
+        res1 = await limiter.check_rate_limit("key-fail", rate_per_minute=2, burst=0)
+        assert res1.allowed is True
+        
+        res2 = await limiter.check_rate_limit("key-fail", rate_per_minute=2, burst=0)
+        assert res2.allowed is True
+        
+        # Third request denied (empty)
+        res3 = await limiter.check_rate_limit("key-fail", rate_per_minute=2, burst=0)
+        assert res3.allowed is False

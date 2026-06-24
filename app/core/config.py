@@ -112,6 +112,7 @@ class CacheSettings(BaseSettings):
     enable_cache: bool = Field(default=True, validation_alias="ENABLE_CACHE")
     semantic_cache_enabled: bool = Field(default=False, validation_alias="SEMANTIC_CACHE_ENABLED")
     semantic_cache_threshold: float = Field(default=0.95, validation_alias="SEMANTIC_CACHE_THRESHOLD")
+    semantic_cache_dimension: int = Field(default=1536, validation_alias="SEMANTIC_CACHE_DIMENSION")
 
 
 class SecuritySettings(BaseSettings):

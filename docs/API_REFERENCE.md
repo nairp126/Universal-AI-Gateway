@@ -82,11 +82,39 @@ OpenAI-compatible chat completion endpoint.
 
 ---
 
-## 🛠️ Admin Endpoints
+## 🛠️ Admin & Management Interfaces
 
-*These endpoints are currently managed via the `scripts/cli.py` admin tool, not REST API. Direct REST admin routes are planned for a future release.*
+The gateway offers both a **REST Admin API** (for programmatic control and integrations) and an **Admin CLI tool** (for interactive management).
 
-- **CLI Health**: `python scripts/cli.py health`
-- **Stats**: `python scripts/cli.py stats`
-- **List Keys**: `python scripts/cli.py keys list`
-- **Create Key**: `python scripts/cli.py keys create <tenant> <name> --limit 60 --budget 10.0`
+### Admin REST API
+
+All admin endpoints require authentication via the `X-Admin-Token` header containing your configured `ADMIN_API_KEY`.
+
+| Endpoint | Method | Description |
+| :--- | :--- | :--- |
+| `/admin/api-keys` | `GET` | List all API keys. Supports `limit` query param (default 100). |
+| `/admin/api-keys` | `POST` | Create a new API key. Request body: `{"tenant_id": "<uuid>", "name": "<name>", "rate_limit": 60}`. Returns the `raw_key` (only shown once). |
+| `/admin/api-keys/{key_id}/rotate` | `POST` | Rotate an existing API key. Returns a new key and deactivates the old one. |
+| `/admin/api-keys/{key_id}` | `DELETE` | Revoke (deactivate) an API key. |
+| `/admin/analytics` | `GET` | Retrieve usage statistics, average latency, cache hit rate, and total cost. |
+| `/admin/logs` | `GET` | Retrieve recent request logs. Supports `limit` query param (default 100). |
+| `/admin/logs/export` | `POST` | Trigger an export of request logs to S3. |
+| `/admin/config/reload` | `POST` | Hot-reload the configuration settings from environment variables without restarting. |
+
+### Admin CLI (`scripts/cli.py`)
+
+Run these commands from the project root using your Python virtual environment:
+
+- **Interactive Setup**: `python scripts/cli.py setup` (creates your first tenant and API key)
+- **Check Health**: `python scripts/cli.py health` (verifies database connectivity)
+- **View Stats**: `python scripts/cli.py stats` (displays quick real-time request and cost statistics)
+- **Tenants**:
+  - List: `python scripts/cli.py tenants list`
+  - Create: `python scripts/cli.py tenants create "<Name>"`
+  - Delete: `python scripts/cli.py tenants delete "<Name>"`
+- **API Keys**:
+  - List: `python scripts/cli.py keys list`
+  - Create: `python scripts/cli.py keys create "<Tenant Name>" "<Key Name>" --limit 60 --budget 10.0 --models "gpt-4o,gemini-1.5-pro"`
+  - Rotate: `python scripts/cli.py keys rotate <prefix>`
+  - Revoke: `python scripts/cli.py keys revoke <prefix>`
+

@@ -60,6 +60,11 @@ async def close_router_clients():
     """Close HTTP clients initialized in the router."""
     if _routing_engine:
         await _routing_engine.close_clients()
+    try:
+        from app.services.embeddings import close_embeddings_client
+        await close_embeddings_client()
+    except Exception as e:
+        logger.warning("Failed to close embeddings client: %s", e)
 
 
 # Required response headers (Requirements 4.5, 5.5, 7.3)

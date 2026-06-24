@@ -60,3 +60,10 @@ e2e_results_debug.txt
 _agent/
 _agents/
 .gemini/
+AGENTS.md
+GEMINI.md
+detailed_audit_report.md
+detailed_readiness_audit.md
+implementation_plan.md
+task.md
+walkthrough.md

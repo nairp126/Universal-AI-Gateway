@@ -20,14 +20,17 @@ A technical directory of the Universal LLM Gateway codebase to assist developers
 
 ## 📂 `tests/` - Quality Assurance
 
-| File | Category | Description |
+| File/Pattern | Category | Description |
 | :--- | :--- | :--- |
-| `test_api.py` | Integration | End-to-end API lifecycle testing. |
-| `test_auth.py` | Security | API key validation and Argon2id verification. |
-| `test_providers.py` | Logic | Comprehensive adapter and circuit breaker unit tests. |
-| `test_gateway_features.py` | Functional | Verification of cache, routing, and enterprise features. |
-| `conftest.py` | Fixtures | Shared test dependencies and mock configurations. |
-| `scripts/e2e_test_requests.py` | E2E | Unified end-to-end regression test suite (350+ scenarios). |
+| `test_api.py` / `test_integration.py` / `test_http_integration.py` | Integration | End-to-end API lifecycle and request routing integration testing. |
+| `test_auth.py` / `test_security.py` | Security | API key validation, Argon2id verification, and security headers. |
+| `test_providers.py` | Unit | Comprehensive adapter and circuit breaker tests for each LLM provider. |
+| `test_cache.py` / `test_rate_limiter.py` / `test_budget_manager.py` | Unit | Tests for enterprise features: semantic/exact cache, rate limiting, and daily budget tracking. |
+| `test_router.py` / `test_ensembler.py` / `test_safety_filter.py` | Unit | Core routing engine, model race mode ensembler, and regex safety checks. |
+| `test_properties_cache.py` / `test_properties_providers.py` | Property-based | Hypothesis-based testing for cache validity and provider response robustness. |
+| `conftest.py` | Fixtures | Shared test dependencies, database mocks, and provider client configurations. |
+| `scripts/e2e_test_requests.py` | E2E | CLI utility for running end-to-end request test scenarios. |
+
 
 ---
 

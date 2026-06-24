@@ -62,7 +62,13 @@ class TestAppWiring:
     def test_app_has_routes(self):
         from app.main import create_app
         app = create_app()
-        route_paths = [r.path for r in app.routes]
+        route_paths = []
+        for r in app.routes:
+            if hasattr(r, "include_context"):
+                for sub in r.include_context.included_router.routes:
+                    route_paths.append(r.include_context.prefix + sub.path)
+            elif hasattr(r, "path"):
+                route_paths.append(r.path)
         assert "/v1/chat/completions" in route_paths
         assert "/health" in route_paths
         assert "/metrics" in route_paths
@@ -71,7 +77,13 @@ class TestAppWiring:
         """Requirement 2.5, 6.5, 7.5: Admin routes must be wired."""
         from app.main import create_app
         app = create_app()
-        route_paths = [r.path for r in app.routes]
+        route_paths = []
+        for r in app.routes:
+            if hasattr(r, "include_context"):
+                for sub in r.include_context.included_router.routes:
+                    route_paths.append(r.include_context.prefix + sub.path)
+            elif hasattr(r, "path"):
+                route_paths.append(r.path)
         assert "/admin/api-keys" in route_paths
         assert "/admin/analytics" in route_paths
         assert "/admin/logs" in route_paths

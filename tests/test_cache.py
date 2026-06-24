@@ -312,3 +312,34 @@ class TestCacheRoundTrip:
         assert recovered.id == original.id
         assert recovered.choices[0].message.content == original.choices[0].message.content
         assert recovered.usage.total_tokens == original.usage.total_tokens
+
+
+class TestCacheSettingsAndDimension:
+
+    @pytest.mark.asyncio
+    async def test_semantic_cache_custom_dimension(self):
+        """Verify semantic cache index creation command utilizes configured settings dimension."""
+        redis = _mock_redis()
+        mock_client = AsyncMock()
+        redis.get_client = MagicMock(return_value=mock_client)
+        
+        # First call fails (FT.INFO index doesn't exist), second call succeeds (FT.CREATE)
+        mock_client.execute_command = AsyncMock(side_effect=[Exception("index not found"), True])
+        
+        from app.core.config import get_settings
+        settings = get_settings()
+        
+        original_dim = settings.cache.semantic_cache_dimension
+        settings.cache.semantic_cache_dimension = 768
+        
+        try:
+            cm = CacheManager(redis=redis)
+            await cm._init_semantic_index()
+            
+            args = mock_client.execute_command.call_args_list
+            assert len(args) == 2
+            create_args = args[1][0]
+            assert "FT.CREATE" in create_args
+            assert "768" in create_args
+        finally:
+            settings.cache.semantic_cache_dimension = original_dim

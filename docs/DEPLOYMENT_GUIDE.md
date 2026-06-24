@@ -109,14 +109,14 @@ A production-ready Helm chart is in the `charts/` directory:
 
 ```bash
 # Install
-helm install universal-gateway ./charts/universal-llm-gateway
+helm install universal-gateway ./charts/gateway
 
 # Upgrade
-helm upgrade universal-gateway ./charts/universal-llm-gateway
+helm upgrade universal-gateway ./charts/gateway
 
 # Dry-run / lint validation
-helm lint ./charts/universal-llm-gateway
-helm install --dry-run universal-gateway ./charts/universal-llm-gateway
+helm lint ./charts/gateway
+helm install --dry-run universal-gateway ./charts/gateway
 ```
 
 ### Core Kubernetes Components

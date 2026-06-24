@@ -30,7 +30,7 @@
 - 🚥 **Distributed Resilience**: Circuit breaker patterns to isolate vendor outages.
 - 📊 **Observability Core**: Built-in OpenTelemetry tracing, Prometheus metrics, and structured JSON logs.
 - 🔑 **Enterprise Security**: Argon2id key hashing, constant-time authentication, and PII redaction.
-- 🎛️ **Admin Suite**: Powerful interactive CLI for tenant lifecycle and real-time statistics.
+- 🎛️ **Admin Suite**: Interactive CLI and REST Admin API for tenant/key lifecycle and real-time statistics.
 
 ---
 
@@ -47,7 +47,7 @@ The gateway comes pre-configured with a full observability and database stack.
 ```bash
 # Clone and enter the project
 git clone <repository-url>
-cd universal-llm-gateway
+cd Universal-AI-Gateway
 
 # Start everything
 docker-compose up -d

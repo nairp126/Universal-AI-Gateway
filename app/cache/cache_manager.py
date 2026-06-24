@@ -98,13 +98,14 @@ class CacheManager:
                 pass # Index does not exist
             
             # Create HNSW Vector Index on HASHes prefixed with "cache:semantic:"
+            dim = self._settings.cache.semantic_cache_dimension
             await client.execute_command(
                 "FT.CREATE", "idx:semantic", 
                 "ON", "HASH", 
                 "PREFIX", "1", "cache:semantic:", 
                 "SCHEMA", 
                 "model", "TAG",
-                "embedding", "VECTOR", "HNSW", "6", "TYPE", "FLOAT32", "DIM", "1536", "DISTANCE_METRIC", "COSINE"
+                "embedding", "VECTOR", "HNSW", "6", "TYPE", "FLOAT32", "DIM", str(dim), "DISTANCE_METRIC", "COSINE"
             )
             self._semantic_index_created = True
             logger.info("Semantic cache RediSearch vector index generated.")

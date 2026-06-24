@@ -20,11 +20,21 @@ TEST_ADMIN_KEY = settings.security.admin_api_key
 def setup_overrides():
     """Ensure dependencies are overridden for every test."""
     from app.api.dependencies import authenticate_api_key, verify_admin_token
+    from app.db.database import get_db
+    from unittest.mock import AsyncMock, MagicMock
+
+    async def mock_get_db():
+        mock_db = AsyncMock()
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        mock_db.execute.return_value = mock_result
+        yield mock_db
+
     app.dependency_overrides[authenticate_api_key] = lambda: None
     app.dependency_overrides[verify_admin_token] = lambda: True
+    app.dependency_overrides[get_db] = mock_get_db
     yield
-    # No need to clear here as other tests might rely on them, but we could
-    # app.dependency_overrides.clear()
+    app.dependency_overrides.clear()
 
 @pytest.fixture(name="client_fixture")
 def client_fixture():

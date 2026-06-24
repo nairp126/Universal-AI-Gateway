@@ -6,6 +6,7 @@ Connected to real services: metrics, request logger, API key service.
 """
 
 import logging
+import uuid
 from typing import Dict, Any, List
 
 from fastapi import APIRouter, Query, Depends, HTTPException, Body

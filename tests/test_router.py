@@ -292,6 +292,7 @@ class TestFallbackChainProperty:
         engine._providers = {
             "openai": make_failing_provider("openai"),
             "anthropic": make_failing_provider("anthropic"),
+            "google": make_failing_provider("google"),
             "bedrock": make_failing_provider("bedrock"),
         }
 

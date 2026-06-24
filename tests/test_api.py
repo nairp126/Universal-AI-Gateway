@@ -144,7 +144,11 @@ class TestAdminEndpoints:
     @pytest.mark.asyncio
     async def test_list_api_keys_returns_structure(self):
         from app.api.admin import list_api_keys
-        result = await list_api_keys()
+        mock_db = AsyncMock()
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = []
+        mock_db.execute.return_value = mock_result
+        result = await list_api_keys(db=mock_db, limit=100)
         assert "keys" in result
         assert "total" in result
 

@@ -29,7 +29,7 @@ target_metadata = Base.metadata
 
 # Override the sqlalchemy.url from app settings
 settings = get_settings()
-db_url = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/llm_gateway"
+db_url = settings.database.url
 config.set_main_option("sqlalchemy.url", db_url)
 
 

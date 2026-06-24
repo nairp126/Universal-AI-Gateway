@@ -54,6 +54,18 @@ spec:
               value: {{ .Values.config.enableCache | quote }}
             - name: MOCK_LLM
               value: {{ .Values.config.mockLlm | quote }}
+            - name: DB_HOST
+              value: {{ .Values.config.dbHost | quote }}
+            - name: DB_PORT
+              value: {{ .Values.config.dbPort | quote }}
+            - name: DB_NAME
+              value: {{ .Values.config.dbName | quote }}
+            - name: DB_USER
+              value: {{ .Values.config.dbUser | quote }}
+            - name: REDIS_HOST
+              value: {{ .Values.config.redisHost | quote }}
+            - name: REDIS_PORT
+              value: {{ .Values.config.redisPort | quote }}
           envFrom:
             {{- range .Values.envFromSecrets }}
             - secretRef:
