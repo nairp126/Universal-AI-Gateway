@@ -122,3 +122,7 @@ Developed with ❤️ for the AI community.
 **[Contributing](CONTRIBUTING.md)** • **[Code of Conduct](CODE_OF_CONDUCT.md)** • **[License](LICENSE)** • **[Report a Bug](.github/ISSUE_TEMPLATE/bug_report.md)** • **[Request a Feature](.github/ISSUE_TEMPLATE/feature_request.md)**
 
 </div>
+
+## License
+
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE). It excludes Anthropic, PBC, so it is not an OSI-approved open source license.

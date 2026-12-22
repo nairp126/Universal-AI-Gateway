@@ -24,7 +24,7 @@ Welcome to the Universal LLM Gateway documentation. This hub provides a deep div
 
 - **[Contributing Guidelines](../CONTRIBUTING.md)**: How to set up local development and submit pull requests.
 - **[Code of Conduct](../CODE_OF_CONDUCT.md)**: Community standards and pledge.
-- **[License](../LICENSE)**: Apache License 2.0 (Open Source).
+- **[License](../LICENSE)**: MIT + NO CLAUDE (MITNC-1.0).
 
 ---
 

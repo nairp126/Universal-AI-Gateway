@@ -43,7 +43,7 @@ A technical directory of the Universal LLM Gateway codebase to assist developers
 | `alembic.ini` | Database migration configuration. |
 | `requirements.txt` | Core application dependencies. |
 | `run.py` | Development server startup script. |
-| `LICENSE` | Apache License 2.0. |
+| `LICENSE` | MIT + NO CLAUDE (MITNC-1.0). |
 | `CODE_OF_CONDUCT.md` | Community standards and ethical guidelines. |
 | `CONTRIBUTING.md` | Setup and pull request instructions for developers. |
 | `docs/` | Comprehensive technical documentation hub. |
