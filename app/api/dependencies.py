@@ -171,7 +171,8 @@ def verify_admin_token(
     from app.core.config import get_settings
     settings = get_settings()
     
-    if not settings.security.admin_api_key:
+    # The placeholder in the example manifests is public, so it counts as unset
+    if not settings.security.admin_api_key or settings.security.admin_api_key.startswith("CHANGE_ME"):
         logger.warning("Attempted admin access without configured ADMIN_API_KEY")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

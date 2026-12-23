@@ -57,7 +57,7 @@ class PromptSafetyScrubber:
                 
                 if normalized_pattern in normalized_content:
                     logger.warning(
-                        f"Prompt injection detected! Matched pattern: '{pattern}' in message: '{raw_content[:50]}...'"
+                        f"Prompt injection detected! Matched pattern: '{pattern}'"
                     )
                     return False, pattern
                     

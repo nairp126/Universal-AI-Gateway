@@ -4,6 +4,7 @@ Creates structured log entries for every gateway request, with PII redaction.
 Supports Requirements 6.1, 6.2, 6.3, 6.4.
 """
 
+from collections import deque
 import json
 import logging
 import uuid
@@ -104,7 +105,8 @@ class RequestLogger:
     """
 
     def __init__(self):
-        self._logs: List[RequestLogEntry] = []
+        # Recent entries only; the database holds the full history
+        self._logs: deque = deque(maxlen=10_000)
         from app.db.database import db_manager
         self._session_factory = db_manager.create_session_factory()
 
@@ -166,7 +168,7 @@ class RequestLogger:
 
     def get_logs(self, limit: int = 100) -> List[Dict[str, Any]]:
         """Return recent logs as dicts (Requirement 6.5)."""
-        return [e.to_dict() for e in self._logs[-limit:]]
+        return [e.to_dict() for e in list(self._logs)[-limit:]]
 
     def get_log_by_id(self, request_id: str) -> Optional[RequestLogEntry]:
         """Find a log entry by request_id."""

@@ -33,6 +33,9 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           ports:
             - name: http
               containerPort: 8000
@@ -48,6 +51,9 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           env:
+            # the root filesystem is read-only and gunicorn writes under HOME
+            - name: HOME
+              value: /tmp
             - name: LOG_LEVEL
               value: {{ .Values.config.logLevel | quote }}
             - name: ENABLE_CACHE
@@ -71,6 +77,9 @@ spec:
             - secretRef:
                 name: {{ .name }}
             {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

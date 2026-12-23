@@ -1,0 +1,21 @@
+# Run before the gateway on first install and after every upgrade:
+#   kubectl apply -f k8s/07-migration-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: llm-gateway-migration
+  namespace: universal-llm-gateway
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migration
+          image: universal-llm-gateway:latest
+          imagePullPolicy: IfNotPresent
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: gateway-config
+            - secretRef:
+                name: gateway-secrets
