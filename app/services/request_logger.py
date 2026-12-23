@@ -217,12 +217,14 @@ class RequestLogger:
             await self.log_to_db(entry)
         return entry
 
-    def export_logs_to_s3(self) -> Dict[str, Any]:
+    def export_logs_to_s3(self, rows: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """
-        Export current logs to AWS S3 (Requirement 6.6).
+        Export the given rows, or this process's recent logs, to AWS S3 (Requirement 6.6).
         Returns status dictionary.
         """
-        if not self._logs:
+        if rows is None:
+            rows = [e.to_dict() for e in self._logs]
+        if not rows:
             return {"status": "skipped", "message": "No logs to export"}
             
         settings = get_settings()
@@ -245,7 +247,7 @@ class RequestLogger:
             )
             
             # Create JSONL content
-            jsonl_content = "\n".join(json.dumps(e.to_dict()) for e in self._logs)
+            jsonl_content = "\n".join(json.dumps(row) for row in rows)
             
             # Generate object key based on current timestamp
             timestamp = datetime.now(timezone.utc).strftime("%Y/%m/%d/%H%M%S")
@@ -258,7 +260,7 @@ class RequestLogger:
                 ContentType='application/x-ndjson'
             )
             
-            count = len(self._logs)
+            count = len(rows)
             logger.info(f"Successfully exported {count} logs to s3://{bucket}/{object_key}")
             return {
                 "status": "success", 

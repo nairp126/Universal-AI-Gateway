@@ -107,7 +107,9 @@ async def chat_completions(
     Integrates routing, token counting, cost calculation,
     caching, and returns standardized response with required headers.
     """
-    request_id = str(uuid.uuid4())
+    # The middleware sends its own ID back as X-Request-ID, so the log must use it
+    assigned = getattr(request.state, "request_id", None)
+    request_id = assigned if isinstance(assigned, str) else str(uuid.uuid4())
     correlation_id = generate_correlation_id()
     start_time = time.time()
 

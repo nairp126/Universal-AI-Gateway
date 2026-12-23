@@ -7,18 +7,20 @@ Connected to real services: metrics, request logger, API key service.
 
 import logging
 import uuid
-from typing import Dict, Any, Optional
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Dict, Any, List, Optional
 
 from fastapi import APIRouter, Query, Depends, HTTPException, Body
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.services.metrics import metrics
 from app.services.request_logger import RequestLogger
 from app.services.api_key_service import get_api_key_service
 from app.api.dependencies import verify_admin_token
 from app.db.database import get_db
-from app.db.models import APIKey, Tenant
+from app.db.models import APIKey, RequestLog, Tenant
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +30,7 @@ router = APIRouter(
     dependencies=[Depends(verify_admin_token)]
 )
 
-# Shared request logger instance (same one used by routes.py)
-# In production, this would be injected via dependency injection
+# Only used for the S3 export; the entries themselves come from the database
 _request_logger = RequestLogger()
 
 
@@ -124,49 +125,95 @@ async def revoke_api_key(
     return {"status": "success", "message": f"API key {key_id} deactivated"}
 
 
+async def _recent_logs(db: AsyncSession, limit: int) -> List[Dict[str, Any]]:
+    """The newest rows of the request log, shared by all workers."""
+    rows = await db.execute(select(RequestLog).order_by(RequestLog.created_at.desc()).limit(limit))
+    return [
+        {
+            "request_id": row.request_id,
+            "created_at": row.created_at.isoformat(),
+            "tenant_id": str(row.tenant_id) if row.tenant_id else None,
+            "api_key_id": str(row.api_key_id) if row.api_key_id else None,
+            "model": row.model,
+            "provider": row.provider,
+            "prompt_tokens": row.prompt_tokens,
+            "completion_tokens": row.completion_tokens,
+            "total_tokens": row.total_tokens,
+            "latency_ms": row.latency_ms,
+            "cost_usd": str(row.cost_usd),
+        }
+        for row in rows.scalars().all()
+    ]
+
+
 @router.get("/analytics")
-async def get_analytics() -> Dict[str, Any]:
+async def get_analytics(
+    hours: int = Query(default=24, ge=1, le=720),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
     """
     Usage analytics (Requirement 7.5).
-    Aggregates from metrics collector and request logger.
+
+    Calls, tokens, cost and latency cover the billed provider calls of the last
+    ``hours``, from the request log. Error and cache hit rates are not logged
+    there, so they come from the worker that answers this request.
     """
+    # The time window keeps this from reading the whole table
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    rows = (await db.execute(
+        select(
+            RequestLog.provider,
+            RequestLog.model,
+            func.count(),
+            func.sum(RequestLog.total_tokens),
+            func.sum(RequestLog.cost_usd),
+            func.sum(RequestLog.latency_ms),
+        )
+        .where(RequestLog.created_at >= since)
+        .group_by(RequestLog.provider, RequestLog.model)
+    )).all()
+
+    providers: Dict[str, int] = {}
+    models = []
+    for provider, model, calls, tokens, cost, _ in rows:
+        providers[provider] = providers.get(provider, 0) + calls
+        models.append({"model": model, "requests": calls, "total_tokens": tokens, "cost_usd": str(cost)})
+    calls = sum(row[2] for row in rows)
     m = metrics.get_metrics()
-    rl = get_request_logger()
-    stats = rl.get_stats()
 
     return {
-        "total_requests": m["gateway_requests_total"],
-        "total_tokens": m["tokens_total"],
-        "total_cost_usd": str(m["cost_total_usd"]),
+        "window_hours": hours,
+        "total_requests": calls,
+        "total_tokens": sum(row[3] for row in rows),
+        "total_cost_usd": str(sum((row[4] for row in rows), Decimal("0"))),
+        "avg_latency_ms": round(sum(row[5] for row in rows) / calls, 1) if calls else 0,
+        "provider_breakdown": providers,
+        "top_models": sorted(models, key=lambda item: item["requests"], reverse=True)[:10],
         "error_rate": m["gateway_error_rate"],
         "cache_hit_rate": m["cache_hit_rate"],
-        "avg_latency_ms": m["gateway_latency_avg_ms"],
-        "provider_breakdown": m["provider_requests"],
-        "top_models": [],  # Would aggregate from request logs
-        "log_stats": stats,
     }
 
 
 @router.get("/logs")
 async def get_logs(
     limit: int = Query(default=100, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """
     Queryable request logs (Requirement 6.5).
-    Returns recent log entries from the request logger.
+    Returns the newest entries first.
     """
-    rl = get_request_logger()
-    logs = rl.get_logs(limit=limit)
+    logs = await _recent_logs(db, limit)
     return {"logs": logs, "total": len(logs)}
 
 
 @router.post("/logs/export")
-async def export_logs() -> Dict[str, Any]:
+async def export_logs(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """
-    Log export to S3 (Requirement 6.6).
+    Log export to S3 (Requirement 6.6). Exports the newest 10,000 entries.
     """
-    rl = get_request_logger()
-    return rl.export_logs_to_s3()
+    return get_request_logger().export_logs_to_s3(await _recent_logs(db, 10_000))
+
 
 @router.post("/config/reload")
 async def reload_configuration() -> Dict[str, str]:

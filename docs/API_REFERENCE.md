@@ -96,9 +96,9 @@ All admin endpoints require authentication via the `X-Admin-Token` header contai
 | `/admin/api-keys` | `POST` | Create a new API key. Request body: `{"tenant_id": "<uuid>", "name": "<name>", "rate_limit": 60}`. Returns the `raw_key` (only shown once). |
 | `/admin/api-keys/{key_id}/rotate` | `POST` | Rotate an existing API key. Returns a new key and deactivates the old one. |
 | `/admin/api-keys/{key_id}` | `DELETE` | Revoke (deactivate) an API key. |
-| `/admin/analytics` | `GET` | Retrieve usage statistics, average latency, cache hit rate, and total cost. |
-| `/admin/logs` | `GET` | Retrieve recent request logs. Supports `limit` query param (default 100). |
-| `/admin/logs/export` | `POST` | Trigger an export of request logs to S3. |
+| `/admin/analytics` | `GET` | Billed calls, tokens, cost and latency over the last `hours` (default 24, max 720). Error and cache hit rates cover only the worker that answers. |
+| `/admin/logs` | `GET` | Newest billed provider calls first. Supports `limit` (default 100, max 1000). |
+| `/admin/logs/export` | `POST` | Export the newest 10,000 log entries to S3. |
 | `/admin/config/reload` | `POST` | Hot-reload the configuration settings from environment variables without restarting. |
 
 ### Admin CLI (`scripts/cli.py`)

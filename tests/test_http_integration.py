@@ -27,6 +27,7 @@ def setup_overrides():
         mock_db = AsyncMock()
         mock_result = MagicMock()
         mock_result.scalars.return_value.all.return_value = []
+        mock_result.all.return_value = []
         mock_db.execute.return_value = mock_result
         yield mock_db
 

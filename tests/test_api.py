@@ -36,6 +36,15 @@ def _make_response(model="gpt-6.2-sol") -> ChatResponse:
 # ===========================================================================
 
 
+def _empty_db():
+    db = AsyncMock()
+    result = MagicMock()
+    result.all.return_value = []
+    result.scalars.return_value.all.return_value = []
+    db.execute.return_value = result
+    return db
+
+
 class TestResponseFormat:
 
     def test_response_has_required_fields(self):
@@ -152,14 +161,14 @@ class TestAdminEndpoints:
     @pytest.mark.asyncio
     async def test_get_analytics_structure(self):
         from app.api.admin import get_analytics
-        result = await get_analytics()
+        result = await get_analytics(hours=24, db=_empty_db())
         assert "total_requests" in result
         assert "total_cost_usd" in result
 
     @pytest.mark.asyncio
     async def test_get_logs_structure(self):
         from app.api.admin import get_logs
-        result = await get_logs(limit=10)
+        result = await get_logs(limit=10, db=_empty_db())
         assert "logs" in result
         assert "total" in result
 
@@ -167,7 +176,7 @@ class TestAdminEndpoints:
     async def test_export_logs_structure(self):
         """Requirement 6.6: Log export endpoint returns status."""
         from app.api.admin import export_logs
-        result = await export_logs()
+        result = await export_logs(db=_empty_db())
         assert "status" in result
 
 
