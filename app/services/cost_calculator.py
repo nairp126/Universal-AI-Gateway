@@ -37,6 +37,14 @@ PROVIDER_PRICING: Dict[str, Dict[str, Dict[str, Decimal]]] = {
         "input": Decimal("0.80"),
         "output": Decimal("4.00"),
     },
+    "claude-sonnet-4-5-20250514": {
+        "input": Decimal("3.00"),
+        "output": Decimal("15.00"),
+    },
+    "claude-haiku-4-5-20250514": {
+        "input": Decimal("1.00"),
+        "output": Decimal("5.00"),
+    },
     "bedrock/claude-3-5-sonnet": {
         "input": Decimal("3.00"),
         "output": Decimal("15.00"),

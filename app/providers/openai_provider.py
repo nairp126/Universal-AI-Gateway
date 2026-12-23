@@ -176,11 +176,15 @@ class OpenAIProvider(ProviderAdapter):
 
         request_copy = request.model_copy(update={"stream": True})
         payload = self.transform_request(request_copy)
+        # Ask for real token counts in a final chunk, for cost tracking
+        payload["stream_options"] = {"include_usage": True}
 
         try:
             async with self._client.stream(
                 "POST", "/chat/completions", json=payload
             ) as resp:
+                if resp.status_code != 200:
+                    await resp.aread()  # the error body is needed below
                 self._handle_error_response(resp)
                 await self._circuit.record_success()
                 async for line in resp.aiter_lines():

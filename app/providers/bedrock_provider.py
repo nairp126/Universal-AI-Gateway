@@ -3,11 +3,17 @@ AWS Bedrock provider adapter.
 Supports Requirement 3.3 (Claude via Bedrock, Llama 3).
 """
 
+import json
 import time
 import uuid
+from urllib.parse import quote
 from typing import AsyncIterator, List
 
 import httpx
+from botocore.auth import SigV4Auth
+from botocore.awsrequest import AWSRequest
+from botocore.credentials import Credentials
+from botocore.eventstream import EventStreamBuffer
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
@@ -20,6 +26,7 @@ from app.providers.base import (
 )
 from app.providers.circuit_breaker import CircuitBreaker
 from app.providers.retry import retry_with_backoff
+from app.providers.streaming import ChunkBuilder
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
@@ -39,6 +46,15 @@ BEDROCK_MODEL_MAP = {
 }
 
 
+# Bedrock stopReason -> OpenAI finish_reason
+FINISH_REASONS = {
+    "end_turn": "stop",
+    "max_tokens": "length",
+    "stop_sequence": "stop",
+    "content_filtered": "content_filter",
+}
+
+
 class BedrockProvider(ProviderAdapter):
     """
     Adapter for AWS Bedrock's Converse API.
@@ -46,9 +62,8 @@ class BedrockProvider(ProviderAdapter):
     Transforms gateway requests into Bedrock-compatible format.
     Handles both Anthropic Claude and Meta Llama models via Bedrock.
 
-    Note: In production, this would use boto3 with AWS credentials.
-    This implementation uses httpx with SigV4 signing placeholders
-    to remain consistent with the other adapters.
+    Requests go through httpx, like the other adapters, and are signed with
+    botocore's Signature Version 4 implementation.
     """
 
     def __init__(self):
@@ -84,6 +99,19 @@ class BedrockProvider(ProviderAdapter):
                 status_code=400,
             )
         return bedrock_id
+
+    def _model_url(self, model_id: str, action: str) -> str:
+        return f"{self._base_url}/model/{quote(model_id, safe='')}/{action}"
+
+    def _sign(self, url: str, payload: dict) -> tuple:
+        """Return the request body and its AWS Signature Version 4 headers."""
+        if not (self._aws_access_key and self._aws_secret_key):
+            raise ProviderAuthError(self.provider_name)
+        body = json.dumps(payload).encode()
+        request = AWSRequest(method="POST", url=url, data=body, headers={"Content-Type": "application/json"})
+        credentials = Credentials(self._aws_access_key, self._aws_secret_key)
+        SigV4Auth(credentials, "bedrock", self._aws_region).add_auth(request)
+        return body, dict(request.headers)
 
     def transform_request(self, request: ChatRequest) -> dict:
         """
@@ -140,13 +168,7 @@ class BedrockProvider(ProviderAdapter):
 
         # Map Bedrock stop reason
         stop_reason = response.get("stopReason", "end_turn")
-        finish_reason_map = {
-            "end_turn": "stop",
-            "max_tokens": "length",
-            "stop_sequence": "stop",
-            "content_filtered": "content_filter",
-        }
-        finish_reason = finish_reason_map.get(stop_reason, "stop")
+        finish_reason = FINISH_REASONS.get(stop_reason, "stop")
 
         # Token usage
         usage_data = response.get("usage", {})
@@ -199,10 +221,11 @@ class BedrockProvider(ProviderAdapter):
 
         async def _do_request():
             payload = self.transform_request(request)
-            url = f"{self._base_url}/model/{bedrock_model_id}/converse"
+            url = self._model_url(bedrock_model_id, "converse")
 
             try:
-                resp = await self._client.post(url, json=payload)
+                body, headers = self._sign(url, payload)
+                resp = await self._client.post(url, content=body, headers=headers)
                 self._handle_error_response(resp)
                 await self._circuit.record_success()
                 return self.transform_response(resp.json(), request.model)
@@ -227,7 +250,7 @@ class BedrockProvider(ProviderAdapter):
         )
 
     async def stream_completion(self, request: ChatRequest) -> AsyncIterator[str]:
-        """Stream chat completion via Bedrock ConverseStream API."""
+        """Stream via ConverseStream, converted to OpenAI-style chunks."""
         if not await self._circuit.is_available():
             raise ProviderError(
                 message="Bedrock circuit breaker is open",
@@ -235,17 +258,38 @@ class BedrockProvider(ProviderAdapter):
                 status_code=503,
             )
 
-        bedrock_model_id = self._resolve_model_id(request.model)
-        payload = self.transform_request(request)
-        url = f"{self._base_url}/model/{bedrock_model_id}/converse-stream"
+        url = self._model_url(self._resolve_model_id(request.model), "converse-stream")
+        body, headers = self._sign(url, self.transform_request(request))
+        chunks = ChunkBuilder(request.model)
+        usage = {}
 
         try:
-            async with self._client.stream("POST", url, json=payload) as resp:
+            async with self._client.stream("POST", url, content=body, headers=headers) as resp:
+                if resp.status_code != 200:
+                    await resp.aread()  # the error body is needed below
                 self._handle_error_response(resp)
                 await self._circuit.record_success()
-                async for line in resp.aiter_lines():
-                    if line.startswith("data: "):
-                        yield line + "\n\n"
+                # ConverseStream replies in AWS's binary event stream, not SSE
+                buffer = EventStreamBuffer()
+                async for data in resp.aiter_bytes():
+                    buffer.add_data(data)
+                    for message in buffer:
+                        event = json.loads(message.payload or b"{}")
+                        if message.headers.get(":message-type") != "event":
+                            raise ProviderError(
+                                message=f"Bedrock stream error: {event.get('message', message.headers.get(':exception-type'))}",
+                                provider=self.provider_name,
+                            )
+                        kind = message.headers.get(":event-type")
+                        if kind == "messageStart":
+                            yield chunks.role()
+                        elif kind == "contentBlockDelta" and "text" in event.get("delta", {}):
+                            yield chunks.text(event["delta"]["text"])
+                        elif kind == "messageStop":
+                            yield chunks.finish(FINISH_REASONS.get(event.get("stopReason"), "stop"))
+                        elif kind == "metadata":
+                            usage = event.get("usage", {})
+            yield chunks.usage(usage.get("inputTokens"), usage.get("outputTokens"))
         except httpx.TimeoutException:
             await self._circuit.record_failure()
             raise ProviderTimeoutError(self.provider_name, self._timeout)
@@ -256,16 +300,12 @@ class BedrockProvider(ProviderAdapter):
     async def health_check(self) -> bool:
         """Check Bedrock API reachability."""
         try:
-            url = f"{self._base_url}/model/{list(BEDROCK_MODEL_MAP.values())[0]}/converse"
-            resp = await self._client.post(
-                url,
-                json={
-                    "messages": [
-                        {"role": "user", "content": [{"text": "ping"}]}
-                    ],
-                    "inferenceConfig": {"maxTokens": 1},
-                },
-            )
+            url = self._model_url(list(BEDROCK_MODEL_MAP.values())[0], "converse")
+            body, headers = self._sign(url, {
+                "messages": [{"role": "user", "content": [{"text": "ping"}]}],
+                "inferenceConfig": {"maxTokens": 1},
+            })
+            resp = await self._client.post(url, content=body, headers=headers)
             # 200 or 403 (auth issue but API reachable) means the endpoint exists
             return resp.status_code in (200, 400, 403)
         except Exception:

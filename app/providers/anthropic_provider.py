@@ -20,6 +20,7 @@ from app.providers.base import (
 )
 from app.providers.circuit_breaker import CircuitBreaker
 from app.providers.retry import retry_with_backoff
+from app.providers.streaming import ChunkBuilder, iter_sse_data
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
@@ -31,7 +32,15 @@ from app.schemas.chat import (
 logger = get_logger(__name__)
 
 ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
-ANTHROPIC_API_VERSION = "2024-10-22"
+ANTHROPIC_API_VERSION = "2023-06-01"
+
+# Anthropic stop_reason -> OpenAI finish_reason
+FINISH_REASONS = {
+    "end_turn": "stop",
+    "max_tokens": "length",
+    "stop_sequence": "stop",
+    "refusal": "content_filter",
+}
 
 
 class AnthropicProvider(ProviderAdapter):
@@ -116,12 +125,7 @@ class AnthropicProvider(ProviderAdapter):
 
         # Map Anthropic stop_reason to OpenAI finish_reason
         stop_reason = response.get("stop_reason", "end_turn")
-        finish_reason_map = {
-            "end_turn": "stop",
-            "max_tokens": "length",
-            "stop_sequence": "stop",
-        }
-        finish_reason = finish_reason_map.get(stop_reason, "stop")
+        finish_reason = FINISH_REASONS.get(stop_reason, "stop")
 
         # Token usage
         usage_data = response.get("usage", {})
@@ -201,7 +205,7 @@ class AnthropicProvider(ProviderAdapter):
         )
 
     async def stream_completion(self, request: ChatRequest) -> AsyncIterator[str]:
-        """Stream chat completion via Anthropic Messages API (SSE)."""
+        """Stream via the Messages API, converted to OpenAI-style chunks."""
         if not await self._circuit.is_available():
             raise ProviderError(
                 message="Anthropic circuit breaker is open",
@@ -209,18 +213,46 @@ class AnthropicProvider(ProviderAdapter):
                 status_code=503,
             )
 
-        request_copy = request.model_copy(update={"stream": True})
-        payload = self.transform_request(request_copy)
+        payload = self.transform_request(request.model_copy(update={"stream": True}))
+        chunks = ChunkBuilder(request.model)
+        prompt_tokens = None
+        completion_tokens = None
+        stop_reason = None
 
         try:
-            async with self._client.stream(
-                "POST", "/messages", json=payload
-            ) as resp:
+            async with self._client.stream("POST", "/messages", json=payload) as resp:
+                if resp.status_code != 200:
+                    await resp.aread()  # the error body is needed below
                 self._handle_error_response(resp)
                 await self._circuit.record_success()
-                async for line in resp.aiter_lines():
-                    if line.startswith("data: "):
-                        yield line + "\n\n"
+                async for event in iter_sse_data(resp):
+                    kind = event.get("type")
+                    if kind == "message_start":
+                        usage = event["message"].get("usage", {})
+                        prompt_tokens = sum(
+                            usage.get(key) or 0
+                            for key in (
+                                "input_tokens",
+                                "cache_creation_input_tokens",
+                                "cache_read_input_tokens",
+                            )
+                        )
+                        yield chunks.role()
+                    elif kind == "content_block_delta":
+                        if event["delta"].get("type") == "text_delta":
+                            yield chunks.text(event["delta"]["text"])
+                    elif kind == "message_delta":
+                        # output_tokens here is the running total, not an increment
+                        completion_tokens = event.get("usage", {}).get("output_tokens")
+                        stop_reason = event.get("delta", {}).get("stop_reason")
+                    elif kind == "error":
+                        raise ProviderError(
+                            message=f"Anthropic stream error: {event['error'].get('message')}",
+                            provider=self.provider_name,
+                        )
+            if stop_reason:
+                yield chunks.finish(FINISH_REASONS.get(stop_reason, "stop"))
+            yield chunks.usage(prompt_tokens, completion_tokens)
         except httpx.TimeoutException:
             await self._circuit.record_failure()
             raise ProviderTimeoutError(self.provider_name, self._timeout)

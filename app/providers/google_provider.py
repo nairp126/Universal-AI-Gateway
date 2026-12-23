@@ -20,6 +20,7 @@ from app.providers.base import (
 )
 from app.providers.circuit_breaker import CircuitBreaker
 from app.providers.retry import retry_with_backoff
+from app.providers.streaming import ChunkBuilder, iter_sse_data
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
@@ -31,6 +32,16 @@ from app.schemas.chat import (
 logger = get_logger(__name__)
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+
+# Gemini finishReason -> OpenAI finish_reason
+FINISH_REASONS = {
+    "STOP": "stop",
+    "MAX_TOKENS": "length",
+    "SAFETY": "content_filter",
+    "RECITATION": "content_filter",
+    "OTHER": "stop",
+}
 
 
 class GoogleProvider(ProviderAdapter):
@@ -111,14 +122,7 @@ class GoogleProvider(ProviderAdapter):
         parts = content.get("parts", [])
         text = "".join([p.get("text", "") for p in parts])
 
-        finish_reason_map = {
-            "STOP": "stop",
-            "MAX_TOKENS": "length",
-            "SAFETY": "content_filter",
-            "RECITATION": "content_filter",
-            "OTHER": "stop",
-        }
-        finish_reason = finish_reason_map.get(candidate.get("finishReason", "STOP"), "stop")
+        finish_reason = FINISH_REASONS.get(candidate.get("finishReason", "STOP"), "stop")
 
         usage_data = response.get("usageMetadata", {})
 
@@ -136,7 +140,11 @@ class GoogleProvider(ProviderAdapter):
             ],
             usage=Usage(
                 prompt_tokens=usage_data.get("promptTokenCount", 0),
-                completion_tokens=usage_data.get("candidatesTokenCount", 0),
+                completion_tokens=(
+                    # Thinking tokens are billed as output
+                    usage_data.get("candidatesTokenCount", 0)
+                    + usage_data.get("thoughtsTokenCount", 0)
+                ),
                 total_tokens=usage_data.get("totalTokenCount", 0),
             ),
         )
@@ -195,7 +203,7 @@ class GoogleProvider(ProviderAdapter):
         )
 
     async def stream_completion(self, request: ChatRequest) -> AsyncIterator[str]:
-        """Stream chat completion via Gemini API (SSE)."""
+        """Stream via the Gemini API, converted to OpenAI-style chunks."""
         if not await self._circuit.is_available():
             raise ProviderError(
                 message="Google Gemini circuit breaker is open",
@@ -205,17 +213,38 @@ class GoogleProvider(ProviderAdapter):
 
         payload = self.transform_request(request)
         url = f"/models/{request.model}:streamGenerateContent?alt=sse&key={self._api_key}"
+        chunks = ChunkBuilder(request.model)
+        usage = {}
+        finish_reason = None
 
         try:
             async with self._client.stream("POST", url, json=payload) as resp:
+                if resp.status_code != 200:
+                    await resp.aread()  # the error body is needed below
                 self._handle_error_response(resp)
                 await self._circuit.record_success()
-                async for line in resp.aiter_lines():
-                    if line.startswith("data: "):
-                        # Convert Gemini's SSE format to OpenAI's if needed, 
-                        # but gateway handles raw SSE if consistent.
-                        # Gemini's 'alt=sse' already provides data: {json}
-                        yield line + "\n\n"
+                yield chunks.role()
+                async for event in iter_sse_data(resp):
+                    if "error" in event:
+                        raise ProviderError(
+                            message=f"Gemini stream error: {event['error'].get('message')}",
+                            provider=self.provider_name,
+                        )
+                    usage = event.get("usageMetadata") or usage
+                    for candidate in event.get("candidates", [])[:1]:
+                        parts = candidate.get("content", {}).get("parts", [])
+                        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                        if text:
+                            yield chunks.text(text)
+                        finish_reason = candidate.get("finishReason") or finish_reason
+            if finish_reason:
+                yield chunks.finish(FINISH_REASONS.get(finish_reason, "stop"))
+
+            completion_tokens = None
+            if "candidatesTokenCount" in usage or "thoughtsTokenCount" in usage:
+                # Thinking tokens are billed as output
+                completion_tokens = usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)
+            yield chunks.usage(usage.get("promptTokenCount"), completion_tokens)
         except httpx.TimeoutException:
             await self._circuit.record_failure()
             raise ProviderTimeoutError(self.provider_name, self._timeout)

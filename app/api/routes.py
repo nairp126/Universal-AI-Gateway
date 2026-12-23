@@ -10,6 +10,7 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
+import anyio
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -148,7 +149,8 @@ async def chat_completions(
         # Check if streaming is requested (Requirement 1.4)
         if chat_request.stream:
             return await _handle_streaming(
-                chat_request, request_id, correlation_id, start_time, db, tenant_id
+                chat_request, request_id, correlation_id, start_time, db, tenant_id,
+                api_key_id=getattr(request.state, "api_key_id", None),
             )
 
         # --- Cache lookup (Requirement 5.1–5.5) ---
@@ -215,8 +217,10 @@ async def chat_completions(
         token_usage = extract_response_tokens(response)
 
         # Calculate cost (Requirement 9.3, 9.5)
+        # Price by the model the gateway chose: providers often reply with a
+        # dated name that is not in the price table.
         cost_data = calculate_request_cost(
-            response.model, token_usage
+            decision.resolved_model, token_usage
         )
 
         # Increment tenant budget
@@ -327,6 +331,7 @@ async def _handle_streaming(
     start_time: float,
     db: AsyncSession,
     tenant_id: Optional[str] = None,
+    api_key_id: Optional[str] = None,
 ) -> StreamingResponse:
     """
     Handle streaming chat completion (Requirement 1.4).
@@ -337,6 +342,8 @@ async def _handle_streaming(
         content_parts = []
         provider_used = "unknown"
         model_used = chat_request.model
+        reported_usage = {}
+        started = False
         
         try:
             with tracer.start_as_current_span("provider_stream_invoke"):
@@ -355,12 +362,15 @@ async def _handle_streaming(
                             data = json.loads(chunk[6:].strip())
                             if "gateway_metadata" in data and "provider" in data["gateway_metadata"]:
                                 provider_used = data["gateway_metadata"]["provider"]
-                            if "model" in data:
-                                model_used = data["model"]
+                            if data.get("usage"):
+                                reported_usage = data["usage"]
+                                if not data.get("choices"):
+                                    continue  # for cost tracking, not for the client
                             if data.get("choices") and data["choices"][0].get("delta", {}).get("content"):
                                 content_parts.append(data["choices"][0]["delta"]["content"])
                         except Exception:
                             pass
+                    started = True
                     yield chunk
                 yield "data: [DONE]\n\n"
         except Exception as exc:
@@ -368,42 +378,52 @@ async def _handle_streaming(
             err = build_error_response("provider_error", str(exc), correlation_id)
             yield f"data: {json.dumps(err.model_dump())}\n\n"
         finally:
-            # 1. Reconstruct full response & Count tokens
-            final_content = "".join(content_parts)
-            prompt_tokens = count_request_tokens(chat_request)
-            from app.services.token_counter import count_text_tokens
-            completion_tokens = count_text_tokens(final_content, model_used) if final_content else 0
+            # A client that disconnects cancels this task. Shield the accounting,
+            # or leaving early would skip the budget charge and the request log.
+            with anyio.CancelScope(shield=True):
+                # 1. Reconstruct full response & Count tokens
+                final_content = "".join(content_parts)
+                from app.services.token_counter import count_text_tokens
+                # Use the provider's counts, and estimate only what it did not report.
+                # A request that failed before any output costs nothing.
+                prompt_tokens = reported_usage.get("prompt_tokens")
+                if prompt_tokens is None:
+                    prompt_tokens = count_request_tokens(chat_request) if started else 0
+                completion_tokens = reported_usage.get("completion_tokens")
+                if completion_tokens is None:
+                    completion_tokens = count_text_tokens(final_content, model_used) if final_content else 0
             
-            # 2. Calculate cost
-            cost_data = calculate_request_cost(model_used, {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens})
+                # 2. Calculate cost
+                cost_data = calculate_request_cost(model_used, {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens})
             
-            # 3. Budget Tracking
-            if tenant_id:
-                try:
-                    await _budget_manager.add_cost(tenant_id, float(cost_data["cost_usd"]))
-                except Exception as e:
-                    logger.error("Failed to update budget for tenant %s: %s", tenant_id, e)
+                # 3. Budget Tracking
+                if tenant_id:
+                    try:
+                        await _budget_manager.add_cost(tenant_id, float(cost_data["cost_usd"]))
+                    except Exception as e:
+                        logger.error("Failed to update budget for tenant %s: %s", tenant_id, e)
                     
-            # 4. Record final metrics
-            latency_ms = (time.time() - start_time) * 1000
-            metrics.record_request(provider_used, latency_ms)
-            metrics.record_cost(float(cost_data["cost_usd"]))
-            metrics.record_tokens(prompt_tokens, completion_tokens)
+                # 4. Record final metrics
+                latency_ms = (time.time() - start_time) * 1000
+                metrics.record_request(provider_used, latency_ms)
+                metrics.record_cost(float(cost_data["cost_usd"]))
+                metrics.record_tokens(prompt_tokens, completion_tokens)
             
-            # 5. Log Request
-            await request_logger.log_request_async(
-                db=db,
-                request_id=request_id,
-                model=model_used,
-                provider=provider_used,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                total_tokens=prompt_tokens + completion_tokens,
-                latency_ms=latency_ms,
-                cost_usd=Decimal(str(cost_data["cost_usd"])),
-                cache_status="MISS",
-                tenant_id=tenant_id
-            )
+                # 5. Log Request
+                await request_logger.log_request_async(
+                    db=db,
+                    request_id=request_id,
+                    model=model_used,
+                    provider=provider_used,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=prompt_tokens + completion_tokens,
+                    latency_ms=latency_ms,
+                    cost_usd=Decimal(str(cost_data["cost_usd"])),
+                    cache_status="MISS",
+                    api_key_id=api_key_id,
+                    tenant_id=tenant_id
+                )
 
     return StreamingResponse(
         event_generator(),
