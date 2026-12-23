@@ -17,6 +17,7 @@ from app.services.router import (
     RoutingDecision,
     DEFAULT_MODEL,
     FALLBACK_CHAINS,
+    UnknownModelError,
 )
 
 
@@ -88,10 +89,14 @@ class TestModelResolution:
         assert model == DEFAULT_MODEL
         assert reason == "default_model"
 
-    def test_unknown_model_falls_back_to_default(self):
-        model, provider, reason = self.engine.resolve_provider("nonexistent-model-v99")
+    def test_unknown_model_is_rejected(self):
+        with pytest.raises(UnknownModelError):
+            self.engine.resolve_provider("nonexistent-model-v99")
+
+    def test_auto_means_the_default_model(self):
+        model, _, reason = self.engine.resolve_provider("auto")
         assert model == DEFAULT_MODEL
-        assert reason == "unknown_model_fallback"
+        assert reason == "default_model"
 
 
 # ===========================================================================

@@ -104,6 +104,15 @@ class RateLimitSettings(BaseSettings):
     burst_allowance: int = Field(default=10, validation_alias="BURST_ALLOWANCE")
 
 
+class BudgetSettings(BaseSettings):
+    """Spending limit settings"""
+    # Applied to tenants that have no limit of their own
+    default_monthly_budget: float = Field(default=100.0, validation_alias="DEFAULT_MONTHLY_BUDGET_USD")
+    # Output cap sent to providers when a request sets no max_tokens. It also
+    # bounds how much each request reserves against the budget.
+    default_max_output_tokens: int = Field(default=16000, validation_alias="DEFAULT_MAX_OUTPUT_TOKENS")
+
+
 class CacheSettings(BaseSettings):
     """Cache configuration settings"""
     
@@ -155,6 +164,7 @@ class Settings(BaseSettings):
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     providers: ProviderSettings = Field(default_factory=ProviderSettings)
     rate_limit: RateLimitSettings = Field(default_factory=RateLimitSettings)
+    budget: BudgetSettings = Field(default_factory=BudgetSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     

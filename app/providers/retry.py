@@ -8,11 +8,22 @@ import random
 from typing import TypeVar, Callable, Awaitable, Optional, Type, Tuple
 
 from app.core.logging import get_logger
-from app.providers.base import ProviderError, ProviderRateLimitError
+from app.providers.base import ProviderError, ProviderRateLimitError, ProviderTimeoutError
 
 logger = get_logger(__name__)
 
 T = TypeVar("T")
+
+
+def _should_not_retry(error: Exception) -> bool:
+    """
+    A rejected request will be rejected again, and a timed-out one may already
+    have been billed, so neither is repeated.
+    """
+    if isinstance(error, ProviderTimeoutError):
+        return True
+    status = getattr(error, "status_code", None)
+    return isinstance(error, ProviderError) and status is not None and 400 <= status < 500 and status not in (408, 429)
 
 
 async def retry_with_backoff(
@@ -56,6 +67,9 @@ async def retry_with_backoff(
             raise  # Don't retry auth errors, etc.
         except retryable_exceptions as e:
             last_exception = e
+
+            if _should_not_retry(e):
+                raise
 
             if attempt == max_retries:
                 logger.error(

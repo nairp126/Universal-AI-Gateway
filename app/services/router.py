@@ -17,15 +17,26 @@ from collections import deque
 from app.providers.base import (
     ProviderAdapter,
     ProviderError,
+    ProviderTimeoutError,
+    MODEL_PROVIDER_MAP,
     get_provider_for_model,
 )
 from app.providers.openai_provider import OpenAIProvider
 from app.providers.anthropic_provider import AnthropicProvider
 from app.providers.bedrock_provider import BedrockProvider
 from app.providers.google_provider import GoogleProvider
+from app.core.config import get_settings
 from app.schemas.chat import ChatRequest
 
 logger = logging.getLogger(__name__)
+
+# Provider responses that mean the request itself is wrong
+_CLIENT_ERRORS = {400, 413, 422}
+
+
+class UnknownModelError(ValueError):
+    """The requested model is not one the gateway serves."""
+
 
 # Default model when no model is specified (Requirement 4.2)
 DEFAULT_MODEL = "gpt-6.2-sol"
@@ -60,6 +71,7 @@ class RoutingDecision:
     latency_ms: float = 0.0
     success: bool = True
     error: Optional[str] = None
+    timed_out: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -92,6 +104,9 @@ class RoutingEngine:
         self._providers: Dict[str, ProviderAdapter] = {}
         self._decisions = deque(maxlen=1000)
         self._init_providers()
+        default = get_settings().providers.default_model
+        if default not in MODEL_PROVIDER_MAP:
+            raise ValueError(f"DEFAULT_MODEL '{default}' is not a model the gateway serves")
 
     def _init_providers(self):
         """Lazily initialise provider adapters."""
@@ -130,21 +145,35 @@ class RoutingEngine:
         Determine which provider and model to use.
 
         Args:
-            model: Model name from the request, or None.
+            model: Model name from the request. None, "" and "auto" mean the default.
 
         Returns:
             (resolved_model, provider_name, reason)
+
+        Raises:
+            UnknownModelError: the model is not one the gateway serves.
         """
-        if not model:
-            return DEFAULT_MODEL, get_provider_for_model(DEFAULT_MODEL), "default_model"
+        if not model or model == "auto":
+            default = get_settings().providers.default_model
+            return default, get_provider_for_model(default), "default_model"
 
         provider_name = get_provider_for_model(model)
         if provider_name:
             return model, provider_name, "explicit_model"
 
-        # Unknown model — try default
-        logger.warning("Unknown model '%s', falling back to default '%s'", model, DEFAULT_MODEL)
-        return DEFAULT_MODEL, get_provider_for_model(DEFAULT_MODEL), "unknown_model_fallback"
+        raise UnknownModelError(
+            f"Unknown model '{model}'. Available: {', '.join(sorted(MODEL_PROVIDER_MAP))}, or 'auto'."
+        )
+
+    def candidate_models(self, model: Optional[str], allowed: Optional[List[str]] = None) -> List[str]:
+        """The requested model followed by every model it could fail over to."""
+        resolved, provider_name, _ = self.resolve_provider(model)
+        fallbacks = [
+            PROVIDER_DEFAULT_MODELS[name]
+            for name in self.get_fallback_chain(provider_name)
+            if name in PROVIDER_DEFAULT_MODELS
+        ]
+        return [resolved] + [m for m in fallbacks if not allowed or m in allowed]
 
     def get_provider(self, provider_name: str) -> Optional[ProviderAdapter]:
         """Get an initialised provider adapter by name."""
@@ -158,6 +187,7 @@ class RoutingEngine:
         self,
         request: ChatRequest,
         request_id: Optional[str] = None,
+        allowed: Optional[List[str]] = None,
     ) -> tuple:
         """
         Route a request to the appropriate provider, with fallback.
@@ -199,7 +229,11 @@ class RoutingEngine:
                     "Primary provider %s failed for %s: %s",
                     provider_name, resolved_model, exc,
                 )
+                if exc.status_code in _CLIENT_ERRORS:
+                    raise  # another provider would reject it too
                 decision.error = str(exc)
+                if isinstance(exc, ProviderTimeoutError):
+                    decision.timed_out.append(resolved_model)
 
         # Fallback chain (Requirement 4.3)
         fallback_chain = self.get_fallback_chain(provider_name)
@@ -213,7 +247,7 @@ class RoutingEngine:
 
             # Use the fallback provider's default model
             fb_model = PROVIDER_DEFAULT_MODELS.get(fb_provider_name)
-            if not fb_model:
+            if not fb_model or (allowed and fb_model not in allowed):
                 continue
 
             fb_request = request.model_copy(update={"model": fb_model})
@@ -231,6 +265,8 @@ class RoutingEngine:
                 logger.warning(
                     "Fallback provider %s failed: %s", fb_provider_name, exc,
                 )
+                if isinstance(exc, ProviderTimeoutError):
+                    decision.timed_out.append(fb_model)
                 continue
 
         # All providers failed
@@ -238,11 +274,13 @@ class RoutingEngine:
         decision.success = False
         self._record_decision(decision)
 
-        raise ProviderError(
+        failure = ProviderError(
             message=f"All providers failed for model {resolved_model}",
             provider=provider_name,
             status_code=503,
         )
+        failure.timed_out = decision.timed_out  # these may still be billed
+        raise failure
 
     async def stream_request(
         self, request: ChatRequest, request_id: str

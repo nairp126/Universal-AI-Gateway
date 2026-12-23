@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.error_handler import (
+    ERROR_TYPES,
     build_error_response,
     generate_correlation_id,
     provider_error,
@@ -26,10 +27,12 @@ from app.services.token_counter import count_request_tokens, extract_response_to
 from app.services.cost_calculator import calculate_request_cost
 from app.services.metrics import metrics
 from app.services.request_logger import RequestLogger
-from app.services.router import RoutingEngine
+from app.services.router import RoutingEngine, UnknownModelError
 from app.services.ensembler import ModelEnsembler
 from app.cache.cache_manager import CacheManager, generate_cache_key
-from app.services.budget_manager import BudgetManager, BudgetExceededError
+from app.services.budget_manager import BudgetManager, BudgetExceededError, BudgetUnavailableError
+from app.services.spending import cost_of, estimate_input_tokens, worst_case_cost
+from app.providers.base import ProviderError, ProviderTimeoutError
 from app.services.prompt_safety import PromptSafetyScrubber, SecurityPolicyViolation
 from app.core.tracing import get_tracer
 from app.core.config import get_settings
@@ -106,22 +109,38 @@ async def chat_completions(
     request_id = str(uuid.uuid4())
     correlation_id = generate_correlation_id()
     start_time = time.time()
-    
-    logger.info("Request state contains: %s", request.state._state)
+
     tenant_id = getattr(request.state, "tenant_id", None)
-    
-    # Financial Budget pre-flight check
-    if tenant_id:
-        try:
-            limit = getattr(request.state, "daily_cost_limit", None)
-            await _budget_manager.check_budget(tenant_id, max_budget=limit)
-        except BudgetExceededError as e:
-            err = build_error_response("budget_exceeded", str(e), correlation_id)
-            return JSONResponse(
-                status_code=402,
-                headers={"X-Correlation-ID": correlation_id},
-                content=err.model_dump(),
-            )
+    api_key_id = getattr(request.state, "api_key_id", None)
+    allowed = getattr(request.state, "allowed_models", None) or None
+    settings = get_settings()
+
+    def reject(error_type: str, message: str) -> JSONResponse:
+        err = build_error_response(error_type, message, correlation_id)
+        return JSONResponse(
+            status_code=ERROR_TYPES[error_type],
+            headers={"X-Correlation-ID": correlation_id},
+            content=err.model_dump(),
+        )
+
+    # 1. The model must exist and the key must be allowed to use it
+    ensemble = bool(
+        chat_request.ensemble_strategy and chat_request.ensemble_models and not chat_request.stream
+    )
+    try:
+        chat_request.model = _routing_engine.resolve_provider(chat_request.model)[0]
+        requested = [chat_request.model]
+        if ensemble:
+            chat_request.ensemble_models = [
+                _routing_engine.resolve_provider(m)[0] for m in chat_request.ensemble_models
+            ]
+            requested = chat_request.ensemble_models
+    except UnknownModelError as e:
+        return reject("model_not_found", str(e))
+    if allowed:
+        refused = sorted({m for m in requested if m not in allowed})
+        if refused:
+            return reject("authorization_error", f"This API key may not use: {', '.join(refused)}")
 
     # 2. Prompt Injection Safety Scrubbing
     try:
@@ -140,124 +159,169 @@ async def chat_completions(
         )
 
     # 3. PII Redaction
-    settings = get_settings()
     if settings.logging.log_pii_redaction:
         for message in chat_request.messages:
             message.content = redact_pii(message.content)
 
+    # Every call has an output cap, which also bounds what it can cost
+    if chat_request.max_tokens is None:
+        chat_request.max_tokens = settings.budget.default_max_output_tokens
+
+    reservation = None
+
+    async def reserve(estimate: Decimal):
+        if not tenant_id:
+            return None
+        return await _budget_manager.reserve(
+            tenant_id,
+            api_key_id,
+            estimate,
+            key_daily_limit=getattr(request.state, "daily_cost_limit", None),
+            tenant_monthly_limit=getattr(request.state, "monthly_cost_limit", None),
+        )
+
     try:
-        # Check if streaming is requested (Requirement 1.4)
-        if chat_request.stream:
-            return await _handle_streaming(
-                chat_request, request_id, correlation_id, start_time, db, tenant_id,
-                api_key_id=getattr(request.state, "api_key_id", None),
+        # --- Cache lookup (Requirement 5.1–5.5) ---
+        cache_status = "BYPASS"
+        cache_key = None
+        namespace = str(tenant_id or "")
+        if not chat_request.stream:
+            if CacheManager.should_bypass(dict(request.headers)):
+                _cache.record_bypass()
+            else:
+                cache_status = "MISS"
+                cache_key = generate_cache_key(chat_request, namespace)
+                with tracer.start_as_current_span("cache_lookup", attributes={"cache.key": cache_key}):
+                    try:
+                        cached_response = await _cache.get(
+                            cache_key, request=chat_request, namespace=namespace
+                        )
+                    except Exception:
+                        cached_response = None
+
+                if cached_response:
+                    latency_ms = (time.time() - start_time) * 1000
+                    metrics.record_request("cache", latency_ms)
+                    metrics.record_cache(hit=True)
+                    response_data = cached_response.model_dump()
+                    response_data["gateway_metadata"] = {
+                        "request_id": request_id,
+                        "cache_status": "HIT",
+                        "latency_ms": round(latency_ms, 2),
+                    }
+                    return JSONResponse(
+                        content=response_data,
+                        headers={
+                            "X-Request-ID": request_id,
+                            "X-Cache-Status": "HIT",
+                            "X-Response-Time-Ms": str(round(latency_ms, 2)),
+                            "X-Correlation-ID": correlation_id,
+                        },
+                    )
+
+        # --- Reserve the worst case before anything is spent ---
+        with tracer.start_as_current_span("count_request_tokens"):
+            input_tokens = estimate_input_tokens(chat_request)
+        models = chat_request.ensemble_models if ensemble else [chat_request.model]
+        estimate = sum(
+            (
+                worst_case_cost(
+                    _routing_engine.candidate_models(m, allowed), input_tokens, chat_request.max_tokens
+                )
+                for m in models
+            ),
+            Decimal("0"),
+        )
+        reservation = await reserve(estimate)
+
+        def unreported_cost(timed_out) -> Decimal:
+            """A timed-out call may still be billed, so count it in full."""
+            return sum(
+                (cost_of(m, input_tokens, chat_request.max_tokens) for m in timed_out),
+                Decimal("0"),
             )
 
-        # --- Cache lookup (Requirement 5.1–5.5) ---
-        bypass_cache = CacheManager.should_bypass(dict(request.headers))
-        cache_status = "BYPASS" if bypass_cache else "MISS"
+        # Check if streaming is requested (Requirement 1.4)
+        if chat_request.stream:
+            response = await _handle_streaming(
+                chat_request, request_id, correlation_id, start_time, db, tenant_id,
+                api_key_id=api_key_id, reservation=reservation, allowed=allowed,
+                input_estimate=input_tokens,
+            )
+            reservation = None  # the stream settles it
+            return response
 
-        if not bypass_cache:
-            cache_key = generate_cache_key(chat_request)
-            with tracer.start_as_current_span("cache_lookup", attributes={"cache.key": cache_key}):
-                try:
-                    cached_response = await _cache.get(cache_key, request=chat_request)
-                except Exception:
-                    cached_response = None
+        async def log_call(log_id, model, provider, tokens, cost, latency_ms):
+            metrics.record_cost(float(cost))
+            metrics.record_tokens(tokens["prompt_tokens"], tokens["completion_tokens"])
+            await request_logger.log_request_async(
+                db=db,
+                request_id=log_id,
+                model=model,
+                provider=provider,
+                prompt_tokens=tokens["prompt_tokens"],
+                completion_tokens=tokens["completion_tokens"],
+                total_tokens=tokens["total_tokens"],
+                latency_ms=latency_ms,
+                cost_usd=cost,
+                cache_status=cache_status,
+                api_key_id=api_key_id,
+                tenant_id=tenant_id,
+            )
 
-            if cached_response:
-                cache_status = "HIT"
-                latency_ms = (time.time() - start_time) * 1000
-                metrics.record_request("cache", latency_ms)
-                metrics.record_cache(hit=True)
-                response_data = cached_response.model_dump()
-                response_data["gateway_metadata"] = {
-                    "request_id": request_id,
-                    "cache_status": "HIT",
-                    "latency_ms": round(latency_ms, 2),
-                }
-                return JSONResponse(
-                    content=response_data,
-                    headers={
-                        "X-Request-ID": request_id,
-                        "X-Cache-Status": "HIT",
-                        "X-Response-Time-Ms": str(round(latency_ms, 2)),
-                        "X-Correlation-ID": correlation_id,
-                    },
+        async def account_ensemble(results, held=reservation):
+            """Bill every model that ran, not only the winner."""
+            total = Decimal("0")
+            calls = []
+            for result in results:
+                if isinstance(result, BaseException):
+                    total += unreported_cost(getattr(result, "timed_out", []))
+                    continue
+                answer, route = result
+                tokens = extract_response_tokens(answer)
+                cost = cost_of(route.resolved_model, tokens["prompt_tokens"], tokens["completion_tokens"])
+                total += cost + unreported_cost(route.timed_out)
+                calls.append((route, tokens, cost))
+            await _budget_manager.settle(held, total)
+            for route, tokens, cost in calls:
+                await log_call(
+                    str(uuid.uuid4()), route.resolved_model, route.provider, tokens, cost,
+                    (time.time() - start_time) * 1000,
                 )
-        else:
-            _cache.record_bypass()
-            cache_key = None
-
-        # Count input tokens (Requirement 9.1)
-        with tracer.start_as_current_span("count_request_tokens"):
-            count_request_tokens(chat_request)
 
         # Route to provider using singleton engine (R2-2) or run Ensembler
         with tracer.start_as_current_span("provider_invoke") as provider_span:
-            if chat_request.ensemble_strategy and chat_request.ensemble_models:
+            if ensemble:
+                reservation = None  # account_ensemble settles it
                 response, decision = await _ensembler.execute_ensemble(
-                    chat_request, 
-                    request_id, 
-                    chat_request.ensemble_strategy, 
-                    chat_request.ensemble_models
+                    chat_request,
+                    request_id,
+                    chat_request.ensemble_strategy,
+                    chat_request.ensemble_models,
+                    allowed=allowed,
+                    on_complete=account_ensemble,
                 )
             else:
                 response, decision = await _routing_engine.route_request(
-                    chat_request, request_id=request_id
+                    chat_request, request_id=request_id, allowed=allowed
                 )
-                
+
             provider_span.set_attribute("provider", decision.provider)
             provider_span.set_attribute("model", decision.resolved_model)
 
         # Calculate latency
         latency_ms = (time.time() - start_time) * 1000
 
-        # Extract token counts (Requirement 9.2, 9.4)
-        token_usage = extract_response_tokens(response)
+        # Extract tokens and cost (Requirement 9.1, 9.2)
+        with tracer.start_as_current_span("cost_calculation"):
+            token_usage = extract_response_tokens(response)
+            cost = cost_of(
+                decision.resolved_model, token_usage["prompt_tokens"], token_usage["completion_tokens"]
+            )
 
-        # Calculate cost (Requirement 9.3, 9.5)
-        # Price by the model the gateway chose: providers often reply with a
-        # dated name that is not in the price table.
-        cost_data = calculate_request_cost(
-            decision.resolved_model, token_usage
-        )
+        metrics.record_request(decision.provider, latency_ms)
+        metrics.record_cache(hit=False)
 
-        # Increment tenant budget
-        if tenant_id:
-            try:
-                await _budget_manager.add_cost(tenant_id, float(cost_data["cost_usd"]))
-            except Exception as e:
-                logger.error("Failed to update budget for tenant %s: %s", tenant_id, e)
-
-        # --- Cache store (Requirement 5.2) ---
-        if cache_key:
-            with tracer.start_as_current_span("cache_store", attributes={"cache.key": cache_key}):
-                try:
-                    await _cache.set(cache_key, response, request=chat_request)
-                except Exception as exc:
-                    logger.warning("Cache store failed: %s", exc)
-
-        # Build gateway metadata (Requirement 9.5)
-        gateway_metadata = {
-            "request_id": request_id,
-            "provider": decision.provider,
-            "model_used": decision.resolved_model,
-            "cache_status": cache_status,
-            "latency_ms": round(latency_ms, 2),
-            "cost": {
-                "prompt_tokens": cost_data["prompt_tokens"],
-                "completion_tokens": cost_data["completion_tokens"],
-                "total_tokens": cost_data["total_tokens"],
-                "cost_usd": str(cost_data["cost_usd"]),
-            },
-        }
-
-        # Build response body (Requirement 1.3, 1.5)
-        response_data = response.model_dump()
-        response_data["gateway_metadata"] = gateway_metadata
-
-        # Build response headers (Requirements 4.5, 5.5, 7.3)
         headers = {
             "X-Request-ID": request_id,
             "X-Provider": decision.provider,
@@ -265,51 +329,58 @@ async def chat_completions(
             "X-Response-Time-Ms": str(round(latency_ms, 2)),
             "X-Correlation-ID": correlation_id,
         }
-        
-        if tenant_id:
-            spend = await _budget_manager.get_tenant_spend(tenant_id)
-            budget = _budget_manager.default_budget
-            remaining = max(Decimal("0.00"), budget - spend)
-            headers["X-Tenant-Budget-Remaining"] = str(remaining)
 
-        # Record metrics (Requirement 15.2–15.6)
-        metrics.record_request(decision.provider, latency_ms)
-        metrics.record_cache(hit=False)
-        metrics.record_cost(float(cost_data["cost_usd"]))
-        metrics.record_tokens(
-            cost_data["prompt_tokens"], cost_data["completion_tokens"]
-        )
+        if not ensemble:
+            spent = cost + unreported_cost(decision.timed_out)
+            if reservation:
+                if reservation.remaining is not None:
+                    left = reservation.remaining + estimate - spent
+                    headers["X-Tenant-Budget-Remaining"] = f"{max(left, Decimal('0')):.4f}"
+                await _budget_manager.settle(reservation, spent)
+            await log_call(
+                request_id, decision.resolved_model, decision.provider, token_usage, cost, latency_ms
+            )
 
-        # Log request (Requirement 6.1–6.4)
-        await request_logger.log_request_async(
-            db=db,
-            request_id=request_id,
-            model=response.model,
-            provider=decision.provider,
-            prompt_tokens=cost_data["prompt_tokens"],
-            completion_tokens=cost_data["completion_tokens"],
-            total_tokens=cost_data["total_tokens"],
-            latency_ms=latency_ms,
-            cost_usd=cost_data["cost_usd"],
-            cache_status=cache_status,
-            api_key_id=getattr(request.state, "api_key_id", None),
-            tenant_id=tenant_id,
-            routing_decision=decision.to_dict()
-        )
+        # Store in cache
+        if cache_key:
+            await _cache.set(cache_key, response, request=chat_request, namespace=namespace)
 
+        response_data = response.model_dump()
+        response_data["gateway_metadata"] = {
+            "request_id": request_id,
+            "routing": decision.to_dict(),
+            "cost_usd": float(cost),
+            "cache_status": cache_status,
+            "latency_ms": round(latency_ms, 2),
+        }
         return JSONResponse(content=response_data, headers=headers)
 
+    except BudgetExceededError as e:
+        return reject("budget_exceeded", str(e))
+    except BudgetUnavailableError as e:
+        return reject("budget_unavailable", str(e))
     except Exception as exc:
         latency_ms = (time.time() - start_time) * 1000
         logger.error(
             "Chat completion failed [%s]: %s (type: %s)", correlation_id, exc, type(exc)
         )
+        # Nothing was returned, so only timed-out calls are still owed
+        if reservation:
+            await _budget_manager.settle(
+                reservation,
+                sum(
+                    (cost_of(m, input_tokens, chat_request.max_tokens) for m in getattr(exc, "timed_out", [])),
+                    Decimal("0"),
+                ),
+            )
 
         # Record error metrics
         metrics.record_request(
             getattr(exc, "provider", "unknown"), latency_ms, error=True
         )
 
+        if isinstance(exc, ProviderError) and exc.status_code in (400, 413, 422):
+            return reject("validation_error", str(exc))
         resp, status = provider_error(
             message=str(exc), correlation_id=correlation_id
         )
@@ -332,6 +403,9 @@ async def _handle_streaming(
     db: AsyncSession,
     tenant_id: Optional[str] = None,
     api_key_id: Optional[str] = None,
+    reservation=None,
+    allowed=None,
+    input_estimate: int = 0,
 ) -> StreamingResponse:
     """
     Handle streaming chat completion (Requirement 1.4).
@@ -344,6 +418,7 @@ async def _handle_streaming(
         model_used = chat_request.model
         reported_usage = {}
         started = False
+        timed_out = False
         
         try:
             with tracer.start_as_current_span("provider_stream_invoke"):
@@ -374,6 +449,7 @@ async def _handle_streaming(
                     yield chunk
                 yield "data: [DONE]\n\n"
         except Exception as exc:
+            timed_out = isinstance(exc, ProviderTimeoutError)
             logger.error("Streaming failed [%s]: %s", correlation_id, exc)
             err = build_error_response("provider_error", str(exc), correlation_id)
             yield f"data: {json.dumps(err.model_dump())}\n\n"
@@ -397,12 +473,12 @@ async def _handle_streaming(
                 cost_data = calculate_request_cost(model_used, {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens})
             
                 # 3. Budget Tracking
-                if tenant_id:
-                    try:
-                        await _budget_manager.add_cost(tenant_id, float(cost_data["cost_usd"]))
-                    except Exception as e:
-                        logger.error("Failed to update budget for tenant %s: %s", tenant_id, e)
-                    
+                if reservation:
+                    spent = Decimal(str(cost_data["cost_usd"]))
+                    if timed_out and not started:
+                        spent = cost_of(model_used, input_estimate, chat_request.max_tokens)
+                    await _budget_manager.settle(reservation, spent)
+
                 # 4. Record final metrics
                 latency_ms = (time.time() - start_time) * 1000
                 metrics.record_request(provider_used, latency_ms)

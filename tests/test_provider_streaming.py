@@ -100,19 +100,22 @@ def _provider(cls, body: bytes, status: int = 200):
     return provider, seen
 
 
+RESERVATION = object()
+
+
 async def _run_route(monkeypatch, provider, model):
-    """Run the gateway's stream route and return (chunks, cost added, log entry)."""
+    """Run the gateway's stream route and return (chunks, budget settlement, log entry)."""
     monkeypatch.setenv("MOCK_LLM", "false")
     monkeypatch.setattr(routes._routing_engine, "get_provider", lambda name: provider)
-    add_cost, log = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(routes._budget_manager, "add_cost", add_cost)
+    settle, log = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(routes._budget_manager, "settle", settle)
     monkeypatch.setattr(routes.request_logger, "log_request_async", log)
 
     response = await routes._handle_streaming(
-        _request(model), "r1", "c1", 0.0, MagicMock(), "tenant-1", api_key_id="key-1"
+        _request(model), "r1", "c1", 0.0, MagicMock(), "tenant-1", api_key_id="key-1", reservation=RESERVATION,
     )
     chunks = [chunk async for chunk in response.body_iterator]
-    return chunks, add_cost, log.await_args.kwargs
+    return chunks, settle, log.await_args.kwargs
 
 
 @pytest.mark.asyncio
@@ -120,7 +123,7 @@ async def _run_route(monkeypatch, provider, model):
 async def test_stream_is_openai_format_and_cost_uses_reported_tokens(monkeypatch, cls, model, body):
     provider, _ = _provider(cls, body)
 
-    chunks, add_cost, logged = await _run_route(monkeypatch, provider, model)
+    chunks, settle, logged = await _run_route(monkeypatch, provider, model)
 
     assert chunks[-1] == "data: [DONE]\n\n"
     assert sum("[DONE]" in chunk for chunk in chunks) == 1
@@ -134,7 +137,7 @@ async def test_stream_is_openai_format_and_cost_uses_reported_tokens(monkeypatch
     assert (logged["prompt_tokens"], logged["completion_tokens"]) == (25, 15)
     assert logged["cost_usd"] == Decimal(str(expected))
     assert logged["api_key_id"] == "key-1"
-    add_cost.assert_awaited_once_with("tenant-1", float(expected))
+    settle.assert_awaited_once_with(RESERVATION, Decimal(str(expected)))
 
 
 @pytest.mark.asyncio
@@ -178,7 +181,7 @@ async def test_cost_is_recorded_when_the_client_disconnects(monkeypatch):
         yield 'data: {"choices": [{"index": 0, "delta": {"content": "Hello"}}]}\n\n'
         await anyio.sleep_forever()
 
-    async def add_cost(tenant_id, cost):
+    async def settle(reservation, cost):
         await anyio.sleep(0)  # a real Redis call suspends here
         recorded.append("cost")
 
@@ -189,10 +192,10 @@ async def test_cost_is_recorded_when_the_client_disconnects(monkeypatch):
     provider = MagicMock(stream_completion=endless_stream)
     monkeypatch.setenv("MOCK_LLM", "false")
     monkeypatch.setattr(routes._routing_engine, "get_provider", lambda name: provider)
-    monkeypatch.setattr(routes._budget_manager, "add_cost", add_cost)
+    monkeypatch.setattr(routes._budget_manager, "settle", settle)
     monkeypatch.setattr(routes.request_logger, "log_request_async", log)
     response = await routes._handle_streaming(
-        _request("gpt-6.2-sol"), "r1", "c1", 0.0, MagicMock(), "tenant-1"
+        _request("gpt-6.2-sol"), "r1", "c1", 0.0, MagicMock(), "tenant-1", reservation=RESERVATION
     )
 
     async def consume():

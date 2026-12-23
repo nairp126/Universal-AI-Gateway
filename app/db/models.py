@@ -41,6 +41,11 @@ class Tenant(Base):
     )
     name = Column(String(255), nullable=False, unique=True)
     description = Column(Text, nullable=True)
+    monthly_cost_limit = Column(
+        Numeric(precision=12, scale=4),
+        nullable=True,
+        comment="Monthly spending limit in USD (null = the gateway default)",
+    )
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(
         DateTime(timezone=True),

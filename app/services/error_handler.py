@@ -45,6 +45,9 @@ ERROR_TYPES = {
     "validation_error": 400,           # Req 8.5
     "internal_error": 500,             # Req 8.6
     "not_found": 404,
+    "model_not_found": 404,
+    "budget_exceeded": 402,
+    "budget_unavailable": 503,
 }
 
 

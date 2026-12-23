@@ -27,7 +27,7 @@ class ChatRequest(BaseModel):
     model: str = Field(..., description="Model identifier (e.g. gpt-6.2-sol, claude-sonnet-5-6)")
     messages: List[Message] = Field(..., description="Conversation messages")
     temperature: Optional[float] = Field(0.7, ge=0.0, le=2.0, description="Sampling temperature")
-    max_tokens: Optional[int] = Field(None, ge=1, description="Maximum tokens to generate")
+    max_tokens: Optional[int] = Field(None, ge=1, le=1_000_000)
     top_p: Optional[float] = Field(None, ge=0.0, le=1.0, description="Nucleus sampling")
     stream: Optional[bool] = Field(False, description="Enable streaming response")
     stop: Optional[List[str]] = Field(None, description="Stop sequences")
@@ -35,7 +35,7 @@ class ChatRequest(BaseModel):
     frequency_penalty: Optional[float] = Field(0.0, ge=-2.0, le=2.0)
     routing_tags: Optional[Dict[str, Any]] = Field(None, description="Custom routing tags")
     ensemble_strategy: Optional[str] = Field(None, description="Strategy for model ensembling: 'fastest', 'longest'")
-    ensemble_models: Optional[List[str]] = Field(None, description="List of models to ensemble against")
+    ensemble_models: Optional[List[str]] = Field(None, max_length=5)
 
 
 # --- Response Schemas ---

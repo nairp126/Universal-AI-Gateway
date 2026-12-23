@@ -30,7 +30,13 @@ DEFAULT_TTL_SECONDS = 86_400
 CACHE_KEY_PREFIX = "cache:exact:"
 
 
-def generate_cache_key(request: ChatRequest) -> str:
+def _scope(request: ChatRequest, namespace: str) -> str:
+    """Tag for the semantic cache: entries only match within one tenant and model."""
+    raw = "|".join([namespace, request.model, str(request.max_tokens), json.dumps(request.stop)])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def generate_cache_key(request: ChatRequest, namespace: str = "") -> str:
     """
     Generate a deterministic SHA-256 cache key from request parameters.
 
@@ -52,6 +58,8 @@ def generate_cache_key(request: ChatRequest) -> str:
         str(request.temperature),
         str(request.max_tokens),
         str(request.top_p) if request.top_p is not None else "none",
+        json.dumps(request.stop),
+        namespace,  # one tenant never sees another's responses
     ]
 
     raw = "|".join(key_components)
@@ -114,7 +122,9 @@ class CacheManager:
     # Public API
     # ------------------------------------------------------------------
 
-    async def get(self, key: str, request: Optional[ChatRequest] = None) -> Optional[ChatResponse]:
+    async def get(
+        self, key: str, request: Optional[ChatRequest] = None, namespace: str = ""
+    ) -> Optional[ChatResponse]:
         """
         Retrieve a cached response (Exact Match fallback to Semantic Match).
 
@@ -148,7 +158,7 @@ class CacheManager:
                     # Search vectors
                     # Query: "@model:{model_name} => [KNN 1 @embedding $vec AS score]"
                     # Use double quotes around model name in TAG field to handle hyphens
-                    query = f'@model:{{ "{request.model}" }} => [KNN 1 @embedding $vec AS score]'
+                    query = f'@model:{{ {_scope(request, namespace)} }} => [KNN 1 @embedding $vec AS score]'
                     
                     res = await client.execute_command(
                         "FT.SEARCH", "idx:semantic", query, 
@@ -190,7 +200,8 @@ class CacheManager:
         key: str,
         response: ChatResponse,
         ttl: Optional[int] = None,
-        request: Optional[ChatRequest] = None
+        request: Optional[ChatRequest] = None,
+        namespace: str = "",
     ) -> bool:
         """
         Store a response in the cache.
@@ -223,7 +234,7 @@ class CacheManager:
         # Populate semantic cache asynchronously
         if success and request and self._settings.cache.semantic_cache_enabled:
             import asyncio
-            task = asyncio.create_task(self._set_semantic(request, response, ttl))
+            task = asyncio.create_task(self._set_semantic(request, response, ttl, namespace))
             task.add_done_callback(
                 lambda t: logger.error("Semantic cache background task failed: %s", t.exception())
                 if not t.cancelled() and t.exception() else None
@@ -231,7 +242,7 @@ class CacheManager:
             
         return success
         
-    async def _set_semantic(self, request: ChatRequest, response: ChatResponse, ttl: int):
+    async def _set_semantic(self, request: ChatRequest, response: ChatResponse, ttl: int, namespace: str = ""):
         """Background coroutine to populate the vector search index."""
         try:
             await self._init_semantic_index()
@@ -247,7 +258,7 @@ class CacheManager:
                 
                 # HSET
                 await client.hset(semantic_key, mapping={
-                    "model": request.model,
+                    "model": _scope(request, namespace),
                     "embedding": query_vec,
                     "response": payload
                 })

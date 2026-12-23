@@ -18,7 +18,7 @@ from app.core.logging import setup_logging
 from app.api.routes import router as chat_router
 from app.api.health import router as health_router
 from app.api.admin import router as admin_router
-from app.api.dependencies import authenticate_api_key
+from app.api.dependencies import authenticate_api_key, enforce_rate_limits
 
 # Import middleware
 from app.middleware.error_handler import GlobalExceptionMiddleware
@@ -121,7 +121,10 @@ def create_app() -> FastAPI:
     # ------------------------------------------------------------------
 
     from fastapi import Depends
-    app.include_router(chat_router, dependencies=[Depends(authenticate_api_key)])
+    app.include_router(
+        chat_router,
+        dependencies=[Depends(authenticate_api_key), Depends(enforce_rate_limits)],
+    )
     app.include_router(health_router)
     app.include_router(admin_router)
 

@@ -1,10 +1,22 @@
 """
-Budget Manager Service.
-Tracks accumulated financial costs per tenant in Redis and enforces budget limits.
+Spending limits, enforced in Redis.
+
+A request reserves its worst-case cost before any provider is called, and the
+reservation is corrected to the real cost afterwards. Checking and reserving
+happen in one Lua script, so parallel requests cannot overshoot a limit.
+
+Two limits apply, each reset by moving to a new Redis key:
+- per API key, per UTC day
+- per tenant, per UTC calendar month
+
+If the gateway dies mid-request the reservation stays counted, which errs on the
+side of spending too little rather than too much.
 """
 
-from typing import Optional
-from decimal import Decimal
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_CEILING
+from typing import List, Optional
 
 from app.cache.redis import get_redis
 from app.core.config import get_settings
@@ -13,85 +25,155 @@ from app.services.notifier import get_notifier
 
 logger = get_logger(__name__)
 
+# Money is stored as whole units of $0.00000001, so sums stay exact
+_UNIT = Decimal("0.00000001")
+_DAY_TTL = 3 * 24 * 3600
+_MONTH_TTL = 63 * 24 * 3600
+
+# KEYS: counters. ARGV: amount, then (limit, ttl) per key; limit -1 is unlimited.
+_RESERVE = """
+local amount = tonumber(ARGV[1])
+for i, key in ipairs(KEYS) do
+  local limit = tonumber(ARGV[i * 2])
+  if limit >= 0 and tonumber(redis.call('GET', key) or '0') + amount > limit then
+    return {0, i}
+  end
+end
+local result = {1}
+for i, key in ipairs(KEYS) do
+  result[i + 1] = redis.call('INCRBY', key, ARGV[1])
+  redis.call('EXPIRE', key, ARGV[i * 2 + 1])
+end
+return result
+"""
+
 
 class BudgetExceededError(Exception):
-    """Raised when a tenant exceeds their defined financial limit."""
-    pass
+    """The request would take spending over a limit."""
+
+
+class BudgetUnavailableError(Exception):
+    """Spending cannot be checked, so the request must not run."""
+
+
+@dataclass
+class _Counter:
+    key: str
+    limit: Optional[Decimal]
+    ttl: int
+    label: str
+
+
+@dataclass
+class Reservation:
+    tenant_id: str
+    amount: int
+    counters: List[_Counter] = field(default_factory=list)
+    remaining: Optional[Decimal] = None
+    settled: bool = False
+
+
+def _to_units(value: Decimal) -> int:
+    return int((Decimal(value) / _UNIT).to_integral_value(rounding=ROUND_CEILING))
 
 
 class BudgetManager:
-    """
-    Tracks and enforces financial bounds at a tenant level using Redis.
-    """
-    
+    """Reserves and settles spending for tenants and API keys."""
+
     def __init__(self):
-        self.settings = get_settings()
-        # Default implicit budget if none is passed/specified (e.g. $100.00 / month)
-        self.default_budget = Decimal("100.00")
-        
-    async def get_tenant_spend(self, tenant_id: str) -> Decimal:
-        """Get the current accumulated spend for a tenant."""
-        redis = get_redis()
-        if not redis:
-            logger.warning("Redis is not available; returning $0.00 spend")
-            return Decimal("0.00")
-            
-        key = f"budget:tenant:{tenant_id}:cost"
-        try:
-            val = await redis.get(key)
-            if val is None:
-                return Decimal("0.00")
-            return Decimal(val.decode("utf-8") if isinstance(val, bytes) else str(val))
-        except Exception as e:
-            logger.error("Failed to retrieve budget for tenant %s: %s", tenant_id, str(e))
-            return Decimal("0.00")
+        self.default_budget = Decimal(str(get_settings().budget.default_monthly_budget))
 
-    async def add_cost(self, tenant_id: str, cost_usd: float) -> Decimal:
-        """Increment the given tenant's tracked spend by 'cost_usd'."""
-        redis = get_redis()
-        if not redis or cost_usd <= 0:
-            return Decimal("0.00")
-            
-        key = f"budget:tenant:{tenant_id}:cost"
-        try:
-            # INCRBYFLOAT is atomic
-            new_val = await redis.incrbyfloat(key, cost_usd)
-            # Retain usage count indefinitely or set TTL for monthly rollup (e.g., 30 days)
-            # await self.redis.expire(key, 86400 * 30)
-            return Decimal(str(new_val))
-        except Exception as e:
-            logger.error("Failed to increment budget for tenant %s: %s", tenant_id, str(e))
-            return Decimal("0.00")
+    @staticmethod
+    def _tenant_key(tenant_id) -> str:
+        return f"budget:tenant:{tenant_id}:{datetime.now(timezone.utc):%Y-%m}"
 
-    async def check_budget(self, tenant_id: str, max_budget: Optional[Decimal] = None) -> bool:
+    @staticmethod
+    def _api_key_key(api_key_id) -> str:
+        return f"budget:key:{api_key_id}:{datetime.now(timezone.utc):%Y-%m-%d}"
+
+    async def reserve(
+        self,
+        tenant_id,
+        api_key_id,
+        estimate: Decimal,
+        key_daily_limit: Optional[Decimal] = None,
+        tenant_monthly_limit: Optional[Decimal] = None,
+    ) -> Reservation:
         """
-        Check if the tenant is under budget.
-        Raises BudgetExceededError if over the limit.
+        Reserve `estimate` dollars against both limits, or against neither.
+
+        Raises:
+            BudgetExceededError: a limit would be passed.
+            BudgetUnavailableError: Redis cannot be reached.
         """
-        limit = max_budget if max_budget is not None else self.default_budget
-        current_spend = await self.get_tenant_spend(tenant_id)
-        
-        notifier = get_notifier()
-        
-        # 100% Alert
-        if current_spend > limit:
-            await notifier.notify(
-                "BUDGET_EXCEEDED",
-                f"Tenant {tenant_id} has exceeded their budget of ${limit:.2f}",
-                {"tenant_id": tenant_id, "spend": float(current_spend), "limit": float(limit)}
+        tenant_limit = self.default_budget if tenant_monthly_limit is None else Decimal(str(tenant_monthly_limit))
+        counters = [_Counter(self._tenant_key(tenant_id), tenant_limit, _MONTH_TTL, "monthly tenant")]
+        if api_key_id is not None:
+            limit = None if key_daily_limit is None else Decimal(str(key_daily_limit))
+            counters.append(_Counter(self._api_key_key(api_key_id), limit, _DAY_TTL, "daily API key"))
+
+        amount = _to_units(estimate)
+        args = [amount]
+        for counter in counters:
+            args += [-1 if counter.limit is None else _to_units(counter.limit), counter.ttl]
+
+        try:
+            result = await get_redis().eval(_RESERVE, len(counters), *[c.key for c in counters], *args)
+        except Exception as exc:
+            logger.error("Budget check failed for tenant %s: %s", tenant_id, str(exc))
+            raise BudgetUnavailableError("Spending limits cannot be checked right now") from exc
+
+        if result[0] == 0:
+            counter = counters[result[1] - 1]
+            await self._alert(tenant_id, "BUDGET_EXCEEDED", counter)
+            raise BudgetExceededError(
+                f"This request could cost up to ${estimate:.4f}, which would pass the "
+                f"{counter.label} limit of ${counter.limit:.2f}. "
+                "A smaller max_tokens reserves less."
             )
-            logger.warning(
-                "Tenant %s exceeded budget. Spend: $%.4f / Limit: $%.4f",
-                tenant_id, current_spend, limit
-            )
-            raise BudgetExceededError(f"Budget exceeded limit of ${limit:.2f}")
-            
-        # 80% Warning (Simplified logic - in production use a Redis flag to avoid spamming)
-        if current_spend > (limit * Decimal("0.8")):
-            await notifier.notify(
-                "BUDGET_WARNING",
-                f"Tenant {tenant_id} reached 80% of budget (${current_spend:.2f} / ${limit:.2f})",
-                {"tenant_id": tenant_id, "spend": float(current_spend), "limit": float(limit)}
-            )
-            
-        return True
+
+        reservation = Reservation(tenant_id=str(tenant_id), amount=amount, counters=counters)
+        left = []
+        for counter, total in zip(counters, result[1:]):
+            if counter.limit is None:
+                continue
+            limit = _to_units(counter.limit)
+            left.append(limit - int(total))
+            if int(total) - amount <= limit * 0.8 < int(total):
+                await self._alert(tenant_id, "BUDGET_WARNING", counter)
+        if left:
+            reservation.remaining = max(0, min(left)) * _UNIT
+        return reservation
+
+    async def settle(self, reservation: Optional[Reservation], actual: Decimal) -> None:
+        """Replace a reservation with the real cost. Safe to call twice."""
+        if reservation is None or reservation.settled:
+            return
+        reservation.settled = True
+        difference = _to_units(actual) - reservation.amount
+        if difference == 0:
+            return
+        try:
+            redis = get_redis()
+            for counter in reservation.counters:
+                await redis.incrby(counter.key, difference)
+        except Exception as exc:
+            # The reservation stays counted, which over-states spending
+            logger.error("Failed to settle budget for tenant %s: %s", reservation.tenant_id, str(exc))
+
+    async def get_tenant_spend(self, tenant_id) -> Decimal:
+        """This month's spend, including amounts reserved by running requests."""
+        value = await get_redis().get(self._tenant_key(tenant_id))
+        return int(value or 0) * _UNIT
+
+    async def _alert(self, tenant_id, event: str, counter: _Counter) -> None:
+        message = (
+            f"Tenant {tenant_id} reached the {counter.label} limit of ${counter.limit:.2f}"
+            if event == "BUDGET_EXCEEDED"
+            else f"Tenant {tenant_id} passed 80% of the {counter.label} limit of ${counter.limit:.2f}"
+        )
+        logger.warning(message)
+        try:
+            await get_notifier().notify(event, message, {"tenant_id": str(tenant_id), "limit": float(counter.limit)})
+        except Exception as exc:
+            logger.error("Budget alert failed: %s", str(exc))

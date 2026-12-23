@@ -7,7 +7,7 @@ Connected to real services: metrics, request logger, API key service.
 
 import logging
 import uuid
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from fastapi import APIRouter, Query, Depends, HTTPException, Body
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +18,7 @@ from app.services.request_logger import RequestLogger
 from app.services.api_key_service import get_api_key_service
 from app.api.dependencies import verify_admin_token
 from app.db.database import get_db
-from app.db.models import APIKey
+from app.db.models import APIKey, Tenant
 
 logger = logging.getLogger(__name__)
 
@@ -178,3 +178,18 @@ async def reload_configuration() -> Dict[str, str]:
     get_settings.cache_clear()
     logger.info("Configuration hot-reloaded via admin endpoint.")
     return {"status": "success", "message": "Configuration reloaded"}
+
+
+@router.put("/tenants/{tenant_id}/budget")
+async def set_tenant_budget(
+    tenant_id: uuid.UUID,
+    monthly_cost_limit: Optional[float] = Body(None, embed=True, ge=0),
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Set a tenant's monthly spending limit in USD. null restores the default."""
+    tenant = await db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    tenant.monthly_cost_limit = monthly_cost_limit
+    await db.commit()
+    return {"tenant_id": str(tenant_id), "monthly_cost_limit": monthly_cost_limit}

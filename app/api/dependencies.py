@@ -11,7 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
-from app.db.models import APIKey
+from app.db.models import APIKey, Tenant
+from app.services.rate_limiter import TokenBucketRateLimiter
 from app.services.api_key_service import get_api_key_service
 from app.core.logging import get_logger
 
@@ -95,6 +96,14 @@ async def authenticate_api_key(
                         },
                     )
 
+            tenant = await db.get(Tenant, api_key.tenant_id) if api_key.tenant_id else None
+            if tenant is not None and tenant.is_active is False:
+                logger.warning("Key of inactive tenant used: id=%s", api_key.id)
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={"type": "authentication_error", "message": "This tenant is disabled."},
+                )
+
             logger.info(
                 "API key authenticated: prefix='%s...', id=%s", prefix, api_key.id
             )
@@ -104,6 +113,8 @@ async def authenticate_api_key(
             request.state.tenant_id = api_key.tenant_id
             request.state.rate_limit_per_minute = api_key.rate_limit_per_minute
             request.state.daily_cost_limit = api_key.daily_cost_limit
+            request.state.allowed_models = api_key.allowed_models
+            request.state.monthly_cost_limit = getattr(tenant, "monthly_cost_limit", None)
             
             return api_key
         else:
@@ -172,3 +183,43 @@ def verify_admin_token(
         )
         
     return True
+
+
+_rate_limiter = TokenBucketRateLimiter()
+
+
+async def enforce_rate_limits(request: Request) -> None:
+    """
+    Apply the per-key, per-tenant and global rate limits.
+
+    A dependency rather than middleware, because middleware runs before
+    authentication and so cannot know which key is calling.
+    """
+    api_key_id = getattr(request.state, "api_key_id", None)
+    if not api_key_id:
+        return
+
+    result = await _rate_limiter.check_rate_limit(
+        api_key_id=api_key_id,
+        rate_per_minute=getattr(request.state, "rate_limit_per_minute", None) or 60,
+    )
+    request.state.rate_limit = result
+    scope = "per-key"
+
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if result.allowed and tenant_id:
+        result, scope = await _rate_limiter.check_tenant_limit(tenant_id), "per-tenant"
+    if result.allowed:
+        result, scope = await _rate_limiter.check_global_limit(), "global"
+
+    if not result.allowed:
+        retry_after = result.retry_after or 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "type": "rate_limit_exceeded",
+                "message": f"Rate limit exceeded ({scope}). Try again in {retry_after}s.",
+                "retry_after": retry_after,
+            },
+            headers={"Retry-After": str(retry_after)},
+        )
