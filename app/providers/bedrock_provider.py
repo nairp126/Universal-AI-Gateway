@@ -3,6 +3,7 @@ AWS Bedrock provider adapter.
 Supports Requirement 3.3 (Claude via Bedrock).
 """
 
+import asyncio
 import json
 import time
 import uuid
@@ -10,6 +11,7 @@ from urllib.parse import quote
 from typing import AsyncIterator, List
 
 import httpx
+import botocore.session
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 from botocore.credentials import Credentials
@@ -69,6 +71,8 @@ class BedrockProvider(ProviderAdapter):
         self._aws_region = settings.providers.aws_region
         self._aws_access_key = settings.providers.aws_access_key_id
         self._aws_secret_key = settings.providers.aws_secret_access_key
+        self._aws_session_token = settings.providers.aws_session_token
+        self._chain_credentials = None
         self._timeout = settings.providers.timeout
         self._circuit = CircuitBreaker(name="bedrock")
         self._base_url = (
@@ -101,13 +105,35 @@ class BedrockProvider(ProviderAdapter):
     def _model_url(self, model_id: str, action: str) -> str:
         return f"{self._base_url}/model/{quote(model_id, safe='')}/{action}"
 
-    def _sign(self, url: str, payload: dict) -> tuple:
-        """Return the request body and its AWS Signature Version 4 headers."""
-        if not (self._aws_access_key and self._aws_secret_key):
+    async def _credentials(self):
+        """
+        Keys from the settings if given, otherwise AWS's usual credential chain:
+        environment, shared config, SSO, or the role of the container or instance.
+        """
+        if self._aws_access_key and self._aws_secret_key:
+            return Credentials(self._aws_access_key, self._aws_secret_key, self._aws_session_token)
+
+        def resolve():
+            if self._chain_credentials is None:
+                self._chain_credentials = botocore.session.get_session().get_credentials()
+            # Freezing refreshes temporary credentials that are about to expire
+            found = self._chain_credentials
+            return found.get_frozen_credentials() if found else None
+
+        try:
+            credentials = await asyncio.to_thread(resolve)  # may call AWS
+        except Exception as exc:
+            logger.error("Could not load AWS credentials: %s", exc)
+            credentials = None
+        if credentials is None:
             raise ProviderAuthError(self.provider_name)
+        return credentials
+
+    async def _sign(self, url: str, payload: dict) -> tuple:
+        """Return the request body and its AWS Signature Version 4 headers."""
+        credentials = await self._credentials()
         body = json.dumps(payload).encode()
         request = AWSRequest(method="POST", url=url, data=body, headers={"Content-Type": "application/json"})
-        credentials = Credentials(self._aws_access_key, self._aws_secret_key)
         SigV4Auth(credentials, "bedrock", self._aws_region).add_auth(request)
         return body, dict(request.headers)
 
@@ -219,7 +245,7 @@ class BedrockProvider(ProviderAdapter):
             url = self._model_url(bedrock_model_id, "converse")
 
             try:
-                body, headers = self._sign(url, payload)
+                body, headers = await self._sign(url, payload)
                 resp = await self._client.post(url, content=body, headers=headers)
                 self._handle_error_response(resp)
                 await self._circuit.record_success()
@@ -254,7 +280,7 @@ class BedrockProvider(ProviderAdapter):
             )
 
         url = self._model_url(self._resolve_model_id(request.model), "converse-stream")
-        body, headers = self._sign(url, self.transform_request(request))
+        body, headers = await self._sign(url, self.transform_request(request))
         chunks = ChunkBuilder(request.model)
         usage = {}
 
@@ -296,7 +322,7 @@ class BedrockProvider(ProviderAdapter):
         """Check Bedrock API reachability."""
         try:
             url = self._model_url(list(BEDROCK_MODEL_MAP.values())[0], "converse")
-            body, headers = self._sign(url, {
+            body, headers = await self._sign(url, {
                 "messages": [{"role": "user", "content": [{"text": "ping"}]}],
                 "inferenceConfig": {"maxTokens": 1},
             })

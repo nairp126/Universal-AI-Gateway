@@ -75,6 +75,7 @@ class ProviderSettings(BaseSettings):
     google_api_key: Optional[str] = Field(default=None, validation_alias="GOOGLE_API_KEY")
     aws_access_key_id: Optional[str] = Field(default=None, validation_alias="AWS_ACCESS_KEY_ID")
     aws_secret_access_key: Optional[str] = Field(default=None, validation_alias="AWS_SECRET_ACCESS_KEY")
+    aws_session_token: Optional[str] = Field(default=None, validation_alias="AWS_SESSION_TOKEN")
     aws_region: str = Field(default="us-east-1", validation_alias="AWS_REGION")
     
     # Timeouts

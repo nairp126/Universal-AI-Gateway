@@ -57,6 +57,8 @@ class GoogleProvider(ProviderAdapter):
         self._circuit = CircuitBreaker(name="google")
         self._client = httpx.AsyncClient(
             base_url=GEMINI_BASE_URL,
+            # A header, because URLs end up in logs and error messages
+            headers={"x-goog-api-key": self._api_key},
             timeout=httpx.Timeout(self._timeout),
         )
 
@@ -175,7 +177,7 @@ class GoogleProvider(ProviderAdapter):
 
         async def _do_request():
             payload = self.transform_request(request)
-            url = f"/models/{request.model}:generateContent?key={self._api_key}"
+            url = f"/models/{request.model}:generateContent"
             try:
                 resp = await self._client.post(url, json=payload)
                 self._handle_error_response(resp)
@@ -211,7 +213,7 @@ class GoogleProvider(ProviderAdapter):
             )
 
         payload = self.transform_request(request)
-        url = f"/models/{request.model}:streamGenerateContent?alt=sse&key={self._api_key}"
+        url = f"/models/{request.model}:streamGenerateContent?alt=sse"
         chunks = ChunkBuilder(request.model)
         usage = {}
         finish_reason = None
@@ -255,7 +257,7 @@ class GoogleProvider(ProviderAdapter):
         """Check Gemini API reachability."""
         try:
             # Minimal request to check connectivity
-            url = f"/models?key={self._api_key}"
+            url = "/models"
             resp = await self._client.get(url)
             return resp.status_code == 200
         except Exception:

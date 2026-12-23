@@ -3,6 +3,7 @@ Streaming adapters, fed with each provider's wire format through a fake HTTP
 transport. No real provider is called.
 """
 
+import inspect
 import json
 import struct
 import zlib
@@ -169,6 +170,38 @@ async def test_bedrock_requests_are_signed():
 
     assert seen[0].headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=test-key/")
     assert "/model/global.anthropic.claude-haiku-5-5/converse-stream" in str(seen[0].url)
+
+
+@pytest.mark.asyncio
+async def test_temporary_aws_credentials_are_sent():
+    provider, seen = _provider(BedrockProvider, BEDROCK)
+    provider._aws_session_token = "temporary-token"
+
+    [chunk async for chunk in provider.stream_completion(_request("bedrock/claude-haiku-5-5"))]
+
+    assert seen[0].headers["x-amz-security-token"] == "temporary-token"
+
+
+@pytest.mark.asyncio
+async def test_bedrock_uses_the_aws_credential_chain(monkeypatch):
+    provider, seen = _provider(BedrockProvider, BEDROCK)
+    provider._aws_access_key = provider._aws_secret_key = None
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "chain-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "chain-secret")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "chain-token")
+
+    [chunk async for chunk in provider.stream_completion(_request("bedrock/claude-haiku-5-5"))]
+
+    assert "Credential=chain-key/" in seen[0].headers["authorization"]
+    assert seen[0].headers["x-amz-security-token"] == "chain-token"
+
+
+def test_gemini_key_is_never_part_of_a_url(monkeypatch):
+    monkeypatch.setattr(routes.get_settings().providers, "google_api_key", "secret-gemini-key")
+    provider = GoogleProvider()
+
+    assert provider._client.headers["x-goog-api-key"] == "secret-gemini-key"
+    assert "?key=" not in inspect.getsource(GoogleProvider)
 
 
 @pytest.mark.asyncio
