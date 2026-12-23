@@ -173,7 +173,7 @@ class TestCreateKeyData:
         assert data["allowed_models"] == []
 
     def test_custom_allowed_models(self):
-        models = ["gpt-4o", "claude-3-5-sonnet"]
+        models = ["gpt-6.2-sol", "claude-sonnet-5-6"]
         data = self.service.create_key_data(
             tenant_id=self.tenant_id,
             name="test",

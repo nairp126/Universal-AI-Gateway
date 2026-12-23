@@ -201,7 +201,7 @@ class TestChatCompletionsHTTP:
         resp = client.post(
             "/v1/chat/completions",
             json={
-                "model": "gpt-4o",
+                "model": "gpt-6.2-sol",
                 "messages": [{"role": "user", "content": "Hello"}],
             },
         )
@@ -214,7 +214,7 @@ class TestChatCompletionsHTTP:
         resp = client.post(
             "/v1/chat/completions",
             json={
-                "model": "gpt-4o",
+                "model": "gpt-6.2-sol",
                 "messages": [{"role": "user", "content": "Hello"}],
             },
         )

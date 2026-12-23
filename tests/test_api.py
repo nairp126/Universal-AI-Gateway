@@ -21,7 +21,7 @@ from app.services.error_handler import (
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_response(model="gpt-4o") -> ChatResponse:
+def _make_response(model="gpt-6.2-sol") -> ChatResponse:
     return ChatResponse(
         id="chatcmpl-test123",
         created=int(time.time()),
@@ -183,7 +183,7 @@ class TestGatewayMetadata:
         metadata = {
             "request_id": "test-123",
             "provider": "openai",
-            "model_used": "gpt-4o",
+            "model_used": "gpt-6.2-sol",
             "cache_status": "MISS",
             "latency_ms": 42.5,
             "cost": {
@@ -224,7 +224,7 @@ class TestResponseFormatProperty:
 
     @h_settings(suppress_health_check=[HealthCheck.too_slow], deadline=None)
     @given(
-        model=st.sampled_from(["gpt-4o", "gpt-4o-mini", "claude-3-5-sonnet-20241022"]),
+        model=st.sampled_from(["gpt-6.2-sol", "gpt-6-luna", "claude-sonnet-5-6"]),
         content=st.text(min_size=1, max_size=200),
     )
     def test_response_always_has_openai_fields(self, model, content):

@@ -78,12 +78,13 @@ class ProviderSettings(BaseSettings):
     aws_region: str = Field(default="us-east-1", validation_alias="AWS_REGION")
     
     # Timeouts
-    timeout: float = Field(default=60.0, validation_alias="PROVIDER_TIMEOUT_SECONDS")
+    # Models that think before answering can take several minutes
+    timeout: float = Field(default=300.0, validation_alias="PROVIDER_TIMEOUT_SECONDS")
     
     # Default models
-    default_model: str = Field(default="gpt-4o", validation_alias="DEFAULT_MODEL")
+    default_model: str = Field(default="gpt-6.2-sol", validation_alias="DEFAULT_MODEL")
     fallback_models: List[str] = Field(
-        default=["gpt-4o-mini", "claude-3-5-sonnet-20241022"],
+        default=["gpt-6-luna", "claude-haiku-5-5"],
         validation_alias="FALLBACK_MODELS"
     )
     

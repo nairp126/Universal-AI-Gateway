@@ -16,24 +16,19 @@ logger = get_logger(__name__)
 # Model-to-provider mapping
 MODEL_PROVIDER_MAP: Dict[str, str] = {
     # OpenAI models
-    "gpt-4o": "openai",
-    "gpt-4o-mini": "openai",
-    "gpt-4-turbo": "openai",
-    "gpt-3.5-turbo": "openai",
+    "gpt-6.2-astra": "openai",
+    "gpt-6.2-sol": "openai",
+    "gpt-6-luna": "openai",
     # Anthropic models
-    "claude-3-5-sonnet-20241022": "anthropic",
-    "claude-3-5-haiku-20241022": "anthropic",
-    "claude-sonnet-4-5-20250514": "anthropic",
-    "claude-haiku-4-5-20250514": "anthropic",
+    "claude-opus-5-6": "anthropic",
+    "claude-sonnet-5-6": "anthropic",
+    "claude-haiku-5-5": "anthropic",
     # Bedrock models (prefixed with bedrock/)
-    "bedrock/claude-3-5-sonnet": "bedrock",
-    "bedrock/claude-3-5-haiku": "bedrock",
-    "bedrock/llama-3-70b": "bedrock",
-    "bedrock/llama-3-8b": "bedrock",
+    "bedrock/claude-sonnet-5-6": "bedrock",
+    "bedrock/claude-haiku-5-5": "bedrock",
     # Google Gemini models
-    "gemini-1.5-pro": "google",
-    "gemini-1.5-flash": "google",
-    "gemini-1.0-pro": "google",
+    "gemini-3.8-flash": "google",
+    "gemini-3.5-flash-lite": "google",
 }
 
 

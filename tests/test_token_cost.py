@@ -4,10 +4,15 @@ Covers tiktoken counting, cost math, and property tests.
 """
 
 import time
+from datetime import date
 from decimal import Decimal
+
+import pytest
 
 from hypothesis import given, settings as h_settings, HealthCheck, strategies as st
 
+from app.providers.base import MODEL_PROVIDER_MAP
+from app.services import cost_calculator
 from app.schemas.chat import (
     ChatRequest, ChatResponse, Choice, Message, Usage,
 )
@@ -32,7 +37,7 @@ from app.services.cost_calculator import (
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_request(model="gpt-4o", content="Hello world") -> ChatRequest:
+def _make_request(model="gpt-6.2-sol", content="Hello world") -> ChatRequest:
     return ChatRequest(
         model=model,
         messages=[Message(role="user", content=content)],
@@ -43,7 +48,7 @@ def _make_response(prompt_tokens=10, completion_tokens=5) -> ChatResponse:
     return ChatResponse(
         id="test",
         created=int(time.time()),
-        model="gpt-4o",
+        model="gpt-6.2-sol",
         choices=[Choice(message=Message(role="assistant", content="Hi!"), finish_reason="stop")],
         usage=Usage(
             prompt_tokens=prompt_tokens,
@@ -62,26 +67,26 @@ class TestCountMessageTokens:
 
     def test_single_message_nonzero(self):
         msgs = [Message(role="user", content="Hello")]
-        tokens = count_message_tokens(msgs, "gpt-4o")
+        tokens = count_message_tokens(msgs, "gpt-6.2-sol")
         assert tokens > 0
 
     def test_longer_message_more_tokens(self):
-        short = count_message_tokens([Message(role="user", content="Hi")], "gpt-4o")
-        long_ = count_message_tokens([Message(role="user", content="Hello world, this is a longer message")], "gpt-4o")
+        short = count_message_tokens([Message(role="user", content="Hi")], "gpt-6.2-sol")
+        long_ = count_message_tokens([Message(role="user", content="Hello world, this is a longer message")], "gpt-6.2-sol")
         assert long_ > short
 
     def test_multiple_messages_more_than_single(self):
-        one = count_message_tokens([Message(role="user", content="Hello")], "gpt-4o")
+        one = count_message_tokens([Message(role="user", content="Hello")], "gpt-6.2-sol")
         two = count_message_tokens([
             Message(role="user", content="Hello"),
             Message(role="assistant", content="Hi"),
-        ], "gpt-4o")
+        ], "gpt-6.2-sol")
         assert two > one
 
     def test_includes_per_message_overhead(self):
         """Each message adds TOKENS_PER_MESSAGE overhead."""
         msgs = [Message(role="user", content="a")]
-        tokens = count_message_tokens(msgs, "gpt-4o")
+        tokens = count_message_tokens(msgs, "gpt-6.2-sol")
         # At minimum: overhead per msg + role + content + reply overhead
         assert tokens >= TOKENS_PER_MESSAGE + TOKENS_REPLY_OVERHEAD
 
@@ -95,14 +100,14 @@ class TestCountMessageTokens:
 class TestCountTextTokens:
 
     def test_empty_string_zero(self):
-        assert count_text_tokens("", "gpt-4o") == 0
+        assert count_text_tokens("", "gpt-6.2-sol") == 0
 
     def test_hello_nonzero(self):
-        assert count_text_tokens("Hello", "gpt-4o") > 0
+        assert count_text_tokens("Hello", "gpt-6.2-sol") > 0
 
     def test_longer_text_more_tokens(self):
-        short = count_text_tokens("Hi", "gpt-4o")
-        long_ = count_text_tokens("Hello world, this is a much longer text string", "gpt-4o")
+        short = count_text_tokens("Hi", "gpt-6.2-sol")
+        long_ = count_text_tokens("Hello world, this is a much longer text string", "gpt-6.2-sol")
         assert long_ > short
 
 
@@ -138,11 +143,11 @@ class TestExtractResponseTokens:
 class TestCalculateCost:
 
     def test_zero_tokens_zero_cost(self):
-        cost = calculate_cost("gpt-4o", 0, 0)
+        cost = calculate_cost("gpt-6.2-sol", 0, 0)
         assert cost == Decimal("0")
 
     def test_known_model_nonzero_cost(self):
-        cost = calculate_cost("gpt-4o", 1000, 500)
+        cost = calculate_cost("gpt-6.2-sol", 1000, 500)
         assert cost > Decimal("0")
 
     def test_unknown_model_zero_cost(self):
@@ -150,26 +155,44 @@ class TestCalculateCost:
         assert cost == Decimal("0")
 
     def test_gpt4o_cost_math(self):
-        """Verify: 1000 input tokens at $2.50/1M = $0.0025, 500 output at $10/1M = $0.005"""
-        cost = calculate_cost("gpt-4o", 1000, 500)
-        expected = Decimal("0.0025") + Decimal("0.005")
+        """Verify: 1000 input tokens at $2/1M = $0.002, 500 output at $10/1M = $0.005"""
+        cost = calculate_cost("gpt-6.2-sol", 1000, 500)
+        expected = Decimal("0.002") + Decimal("0.005")
         assert cost == expected.quantize(Decimal("0.00000001"))
 
+    def test_long_prompt_tier(self):
+        """Haiku 5.5 charges more once the prompt passes 100,000 tokens."""
+        assert calculate_cost("claude-haiku-5-5", 100_000, 0) == Decimal("0.01")
+        assert calculate_cost("claude-haiku-5-5", 100_001, 0) == Decimal("0.0500005")
+
+    @pytest.mark.parametrize("today,expected", [((2026, 12, 31), "0.75"), ((2027, 1, 1), "1.50")])
+    def test_dated_price_change(self, monkeypatch, today, expected):
+        class FakeDate(date):
+            @classmethod
+            def today(cls):
+                return cls(*today)
+
+        monkeypatch.setattr(cost_calculator, "date", FakeDate)
+        assert calculate_cost("gemini-3.8-flash", 1_000_000, 0) == Decimal(expected)
+
+    def test_every_routable_model_has_a_price(self):
+        assert set(MODEL_PROVIDER_MAP) == set(cost_calculator.PROVIDER_PRICING)
+
     def test_cost_scales_linearly(self):
-        cost_1k = calculate_cost("gpt-4o", 1000, 0)
-        cost_2k = calculate_cost("gpt-4o", 2000, 0)
+        cost_1k = calculate_cost("gpt-6.2-sol", 1000, 0)
+        cost_2k = calculate_cost("gpt-6.2-sol", 2000, 0)
         assert cost_2k == cost_1k * 2
 
 
 class TestCalculateRequestCost:
 
     def test_returns_full_breakdown(self):
-        result = calculate_request_cost("gpt-4o", {
+        result = calculate_request_cost("gpt-6.2-sol", {
             "prompt_tokens": 100,
             "completion_tokens": 50,
             "total_tokens": 150,
         })
-        assert result["model"] == "gpt-4o"
+        assert result["model"] == "gpt-6.2-sol"
         assert result["prompt_tokens"] == 100
         assert result["completion_tokens"] == 50
         assert result["total_tokens"] == 150
@@ -179,7 +202,7 @@ class TestCalculateRequestCost:
 class TestPricingLookup:
 
     def test_get_known_model_pricing(self):
-        pricing = get_model_pricing("gpt-4o")
+        pricing = get_model_pricing("gpt-6.2-sol")
         assert pricing is not None
         assert "input" in pricing
         assert "output" in pricing
@@ -190,7 +213,7 @@ class TestPricingLookup:
     def test_get_all_pricing(self):
         all_prices = get_all_pricing()
         assert len(all_prices) > 0
-        assert "gpt-4o" in all_prices
+        assert "gpt-6.2-sol" in all_prices
 
 
 # ===========================================================================
@@ -204,7 +227,7 @@ class TestTokenCountingProperty:
     @h_settings(suppress_health_check=[HealthCheck.too_slow], deadline=None)
     @given(
         content=st.text(min_size=1, max_size=500),
-        model=st.sampled_from(["gpt-4o", "gpt-4o-mini", "gpt-3.5-turbo"]),
+        model=st.sampled_from(["gpt-6.2-sol", "gpt-6-luna", "gpt-6-luna"]),
     )
     def test_token_count_always_positive(self, content, model):
         """Property 12: Non-empty content MUST always produce at least 1 token."""
@@ -214,7 +237,7 @@ class TestTokenCountingProperty:
     @h_settings(suppress_health_check=[HealthCheck.too_slow], deadline=None)
     @given(
         content=st.text(min_size=1, max_size=200),
-        model=st.sampled_from(["gpt-4o", "gpt-4o-mini"]),
+        model=st.sampled_from(["gpt-6.2-sol", "gpt-6-luna"]),
     )
     def test_message_tokens_greater_than_text_tokens(self, content, model):
         """

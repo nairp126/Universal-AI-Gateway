@@ -25,7 +25,7 @@ curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <YOUR_API_KEY>" \
   -d '{
-    "model": "gpt-4o",
+    "model": "gpt-6.2-sol",
     "messages": [{"role": "user", "content": "Explain semantic caching in one sentence."}]
   }'
 ```
@@ -41,7 +41,7 @@ curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <YOUR_API_KEY>" \
   -d '{
-    "model": "gpt-4o",
+    "model": "gpt-6.2-sol",
     "messages": [{"role": "user", "content": "Tell me a story."}],
     "stream": true
   }'
@@ -60,10 +60,10 @@ curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <YOUR_API_KEY>" \
   -d '{
-    "model": "gpt-4o",
+    "model": "gpt-6.2-sol",
     "messages": [{"role": "user", "content": "What is 2+2?"}],
     "ensemble_strategy": "fastest",
-    "ensemble_models": ["gpt-4o", "gemini-1.5-flash"]
+    "ensemble_models": ["gpt-6.2-sol", "gemini-3.5-flash-lite"]
   }'
 ```
 
@@ -78,10 +78,12 @@ Route to specific providers by using a model name associated with that provider:
 
 | Provider | Example Models |
 | :--- | :--- |
-| **OpenAI** | `gpt-4o`, `gpt-3.5-turbo` |
-| **Anthropic** | `claude-3-5-sonnet-20241022` |
-| **Google Gemini** | `gemini-1.5-pro`, `gemini-1.5-flash` |
-| **AWS Bedrock** | `anthropic.claude-v2`, `amazon.titan-*` |
+| **OpenAI** | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-luna` |
+| **Anthropic** | `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5` |
+| **Google Gemini** | `gemini-3.8-flash`, `gemini-3.5-flash-lite` |
+| **AWS Bedrock** | `bedrock/claude-sonnet-5-6`, `bedrock/claude-haiku-5-5` |
+
+`temperature` and `top_p` are not forwarded to OpenAI, Anthropic or Bedrock, because these models reject them.
 
 ---
 
@@ -146,7 +148,7 @@ python scripts/cli.py keys list
 python scripts/cli.py keys create "Acme Corp" "Prod Key" \
   --limit 100 \
   --budget 10.0 \
-  --models "gpt-4o,gemini-1.5-pro"
+  --models "gpt-6.2-sol,gemini-3.8-flash"
 
 # Rotate or revoke
 python scripts/cli.py keys rotate <key-prefix>

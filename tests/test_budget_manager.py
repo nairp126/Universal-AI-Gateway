@@ -59,7 +59,7 @@ async def test_middleware_blocks_over_budget(mock_redis_globally):
             response = await ac.post(
                 "/v1/chat/completions",
                 json={
-                    "model": "gpt-4o",
+                    "model": "gpt-6.2-sol",
                     "messages": [{"role": "user", "content": "Hello"}],
                 }
             )

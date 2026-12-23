@@ -31,7 +31,7 @@ def message_strategy(draw):
 def chat_request_strategy(draw):
     messages = draw(st.lists(message_strategy(), min_size=1, max_size=5))
     return ChatRequest(
-        model=draw(st.sampled_from(["gpt-4o", "gpt-4o-mini", "claude-3-5-sonnet-20241022"])),
+        model=draw(st.sampled_from(["gpt-6.2-sol", "gpt-6-luna", "claude-sonnet-5-6"])),
         messages=messages,
         temperature=draw(st.one_of(st.none(), st.floats(min_value=0.0, max_value=2.0))),
         max_tokens=draw(st.one_of(st.none(), st.integers(min_value=1, max_value=4096))),
@@ -43,7 +43,7 @@ def _make_response(content: str = "Hi") -> ChatResponse:
     return ChatResponse(
         id="test",
         created=int(time.time()),
-        model="gpt-4o",
+        model="gpt-6.2-sol",
         choices=[Choice(message=Message(role="assistant", content=content), finish_reason="stop")],
         usage=Usage(prompt_tokens=1, completion_tokens=1, total_tokens=2),
     )

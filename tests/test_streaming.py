@@ -9,7 +9,7 @@ from app.services.router import RoutingEngine
 
 
 def _request() -> ChatRequest:
-    return ChatRequest(model="gpt-4o", messages=[{"role": "user", "content": "hi"}], stream=True)
+    return ChatRequest(model="gpt-6.2-sol", messages=[{"role": "user", "content": "hi"}], stream=True)
 
 
 @pytest.mark.asyncio
@@ -38,6 +38,6 @@ async def test_provider_stream_returns_decision(monkeypatch):
 
     stream, decision = await engine.stream_request(_request(), request_id="r2")
 
-    assert [chunk async for chunk in stream] == ["data: gpt-4o\n\n"]
+    assert [chunk async for chunk in stream] == ["data: gpt-6.2-sol\n\n"]
     assert decision.success
-    assert decision.original_model == "gpt-4o"
+    assert decision.original_model == "gpt-6.2-sol"

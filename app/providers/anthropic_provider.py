@@ -71,10 +71,9 @@ class AnthropicProvider(ProviderAdapter):
     @property
     def supported_models(self) -> List[str]:
         return [
-            "claude-3-5-sonnet-20241022",
-            "claude-3-5-haiku-20241022",
-            "claude-sonnet-4-5-20250514",
-            "claude-haiku-4-5-20250514",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-haiku-5-5",
         ]
 
     def transform_request(self, request: ChatRequest) -> dict:
@@ -84,7 +83,7 @@ class AnthropicProvider(ProviderAdapter):
         Key differences:
         - Anthropic uses 'system' as a top-level parameter, not a message
         - Messages must alternate user/assistant (no system role in messages)
-        - 'max_tokens' is required in Anthropic (default to 4096)
+        - 'max_tokens' is required in Anthropic (default to 16000)
         """
         system_messages = []
         user_messages = []
@@ -97,16 +96,14 @@ class AnthropicProvider(ProviderAdapter):
         payload = {
             "model": request.model,
             "messages": user_messages,
-            "max_tokens": request.max_tokens or 4096,
+            # Thinking tokens count against this limit, so leave room for them
+            "max_tokens": request.max_tokens or 16000,
         }
 
         if system_messages:
             payload["system"] = "\n\n".join(system_messages)
 
-        if request.temperature is not None:
-            payload["temperature"] = request.temperature
-        if request.top_p is not None:
-            payload["top_p"] = request.top_p
+        # temperature and top_p are not sent: current Claude models reject them
         if request.stop:
             payload["stop_sequences"] = request.stop
         if request.stream:
@@ -267,7 +264,7 @@ class AnthropicProvider(ProviderAdapter):
             resp = await self._client.post(
                 "/messages",
                 json={
-                    "model": "claude-3-5-haiku-20241022",
+                    "model": "claude-haiku-5-5",
                     "messages": [{"role": "user", "content": "ping"}],
                     "max_tokens": 1,
                 },

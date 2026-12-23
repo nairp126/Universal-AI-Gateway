@@ -24,7 +24,7 @@ class ChatRequest(BaseModel):
     OpenAI-compatible chat completion request.
     Supports Requirement 1.5: follow OpenAI request schema.
     """
-    model: str = Field(..., description="Model identifier (e.g. gpt-4o, claude-3-5-sonnet)")
+    model: str = Field(..., description="Model identifier (e.g. gpt-6.2-sol, claude-sonnet-5-6)")
     messages: List[Message] = Field(..., description="Conversation messages")
     temperature: Optional[float] = Field(0.7, ge=0.0, le=2.0, description="Sampling temperature")
     max_tokens: Optional[int] = Field(None, ge=1, description="Maximum tokens to generate")

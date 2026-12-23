@@ -41,15 +41,15 @@ class TestChatRequest:
 
     def test_minimal_request(self):
         req = ChatRequest(
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             messages=[Message(role="user", content="Hello")],
         )
-        assert req.model == "gpt-4o"
+        assert req.model == "gpt-6.2-sol"
         assert len(req.messages) == 1
 
     def test_full_request(self):
         req = ChatRequest(
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             messages=[
                 Message(role="system", content="You are helpful"),
                 Message(role="user", content="Hello"),
@@ -66,14 +66,14 @@ class TestChatRequest:
 
     def test_default_temperature(self):
         req = ChatRequest(
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             messages=[Message(role="user", content="Hi")],
         )
         assert req.temperature == 0.7
 
     def test_default_stream_false(self):
         req = ChatRequest(
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             messages=[Message(role="user", content="Hi")],
         )
         assert req.stream is False
@@ -86,7 +86,7 @@ class TestChatResponse:
         resp = ChatResponse(
             id="test-123",
             created=int(time.time()),
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             choices=[
                 Choice(
                     message=Message(role="assistant", content="Hello!"),
@@ -125,17 +125,17 @@ class TestModelProviderMapping:
     """Test model-to-provider mapping."""
 
     def test_openai_models(self):
-        assert get_provider_for_model("gpt-4o") == "openai"
-        assert get_provider_for_model("gpt-4o-mini") == "openai"
-        assert get_provider_for_model("gpt-3.5-turbo") == "openai"
+        assert get_provider_for_model("gpt-6.2-sol") == "openai"
+        assert get_provider_for_model("gpt-6-luna") == "openai"
+        assert get_provider_for_model("gpt-6-luna") == "openai"
 
     def test_anthropic_models(self):
-        assert get_provider_for_model("claude-3-5-sonnet-20241022") == "anthropic"
-        assert get_provider_for_model("claude-3-5-haiku-20241022") == "anthropic"
+        assert get_provider_for_model("claude-sonnet-5-6") == "anthropic"
+        assert get_provider_for_model("claude-haiku-5-5") == "anthropic"
 
     def test_bedrock_models(self):
-        assert get_provider_for_model("bedrock/claude-3-5-sonnet") == "bedrock"
-        assert get_provider_for_model("bedrock/llama-3-70b") == "bedrock"
+        assert get_provider_for_model("bedrock/claude-sonnet-5-6") == "bedrock"
+        assert get_provider_for_model("bedrock/claude-sonnet-5-6") == "bedrock"
 
     def test_unknown_model(self):
         assert get_provider_for_model("unknown-model") is None
@@ -307,17 +307,17 @@ class TestOpenAITransformRequest:
 
     def test_basic_transform(self):
         request = ChatRequest(
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             messages=[Message(role="user", content="Hello")],
         )
         payload = self.provider.transform_request(request)
-        assert payload["model"] == "gpt-4o"
+        assert payload["model"] == "gpt-6.2-sol"
         assert len(payload["messages"]) == 1
         assert payload["messages"][0]["role"] == "user"
 
     def test_with_all_params(self):
         request = ChatRequest(
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             messages=[Message(role="user", content="Hello")],
             temperature=0.5,
             max_tokens=100,
@@ -325,15 +325,15 @@ class TestOpenAITransformRequest:
             stream=True,
         )
         payload = self.provider.transform_request(request)
-        assert payload["temperature"] == 0.5
-        assert payload["max_tokens"] == 100
-        assert payload["top_p"] == 0.9
+        assert payload["max_completion_tokens"] == 100
+        # GPT-6 models reject sampling parameters
+        assert "temperature" not in payload and "top_p" not in payload
         assert payload["stream"] is True
 
     def test_supported_models(self):
-        assert "gpt-4o" in self.provider.supported_models
-        assert "gpt-4o-mini" in self.provider.supported_models
-        assert "gpt-3.5-turbo" in self.provider.supported_models
+        assert "gpt-6.2-sol" in self.provider.supported_models
+        assert "gpt-6-luna" in self.provider.supported_models
+        assert "gpt-6-luna" in self.provider.supported_models
 
 
 class TestOpenAITransformResponse:
@@ -346,7 +346,7 @@ class TestOpenAITransformResponse:
         raw = {
             "id": "chatcmpl-123",
             "created": 1700000000,
-            "model": "gpt-4o",
+            "model": "gpt-6.2-sol",
             "choices": [
                 {
                     "index": 0,
@@ -360,7 +360,7 @@ class TestOpenAITransformResponse:
                 "total_tokens": 15,
             },
         }
-        resp = self.provider.transform_response(raw, "gpt-4o")
+        resp = self.provider.transform_response(raw, "gpt-6.2-sol")
         assert resp.id == "chatcmpl-123"
         assert resp.choices[0].message.content == "Hi!"
         assert resp.usage.total_tokens == 15
@@ -375,7 +375,7 @@ class TestAnthropicTransformRequest:
     def test_system_message_extraction(self):
         """Anthropic requires system as top-level param, not in messages."""
         request = ChatRequest(
-            model="claude-3-5-sonnet-20241022",
+            model="claude-sonnet-5-6",
             messages=[
                 Message(role="system", content="You are helpful"),
                 Message(role="user", content="Hello"),
@@ -387,18 +387,18 @@ class TestAnthropicTransformRequest:
         assert payload["messages"][0]["role"] == "user"
 
     def test_default_max_tokens(self):
-        """Anthropic requires max_tokens; defaults to 4096."""
+        """Anthropic requires max_tokens; defaults to 16000."""
         request = ChatRequest(
-            model="claude-3-5-sonnet-20241022",
+            model="claude-sonnet-5-6",
             messages=[Message(role="user", content="Hello")],
         )
         payload = self.provider.transform_request(request)
-        assert payload["max_tokens"] == 4096
+        assert payload["max_tokens"] == 16000
 
     def test_stop_sequences_mapping(self):
         """Gateway 'stop' → Anthropic 'stop_sequences'."""
         request = ChatRequest(
-            model="claude-3-5-sonnet-20241022",
+            model="claude-sonnet-5-6",
             messages=[Message(role="user", content="Hello")],
             stop=["END", "STOP"],
         )
@@ -415,7 +415,7 @@ class TestAnthropicTransformResponse:
     def test_content_blocks_to_text(self):
         raw = {
             "id": "msg-123",
-            "model": "claude-3-5-sonnet-20241022",
+            "model": "claude-sonnet-5-6",
             "content": [
                 {"type": "text", "text": "Hello "},
                 {"type": "text", "text": "world!"},
@@ -423,7 +423,7 @@ class TestAnthropicTransformResponse:
             "stop_reason": "end_turn",
             "usage": {"input_tokens": 10, "output_tokens": 5},
         }
-        resp = self.provider.transform_response(raw, "claude-3-5-sonnet-20241022")
+        resp = self.provider.transform_response(raw, "claude-sonnet-5-6")
         assert resp.choices[0].message.content == "Hello world!"
         assert resp.usage.prompt_tokens == 10
         assert resp.usage.completion_tokens == 5
@@ -435,7 +435,7 @@ class TestAnthropicTransformResponse:
             "stop_reason": "max_tokens",
             "usage": {"input_tokens": 0, "output_tokens": 0},
         }
-        resp = self.provider.transform_response(raw, "claude-3-5-sonnet-20241022")
+        resp = self.provider.transform_response(raw, "claude-sonnet-5-6")
         assert resp.choices[0].finish_reason == "length"
 
 
@@ -448,7 +448,7 @@ class TestBedrockTransformRequest:
     def test_content_blocks_format(self):
         """Bedrock uses content as list of {text: ...} blocks."""
         request = ChatRequest(
-            model="bedrock/claude-3-5-sonnet",
+            model="bedrock/claude-sonnet-5-6",
             messages=[Message(role="user", content="Hello")],
         )
         payload = self.provider.transform_request(request)
@@ -456,7 +456,7 @@ class TestBedrockTransformRequest:
 
     def test_system_message_extraction(self):
         request = ChatRequest(
-            model="bedrock/claude-3-5-sonnet",
+            model="bedrock/claude-sonnet-5-6",
             messages=[
                 Message(role="system", content="Be concise"),
                 Message(role="user", content="Hello"),
@@ -468,17 +468,17 @@ class TestBedrockTransformRequest:
 
     def test_inference_config(self):
         request = ChatRequest(
-            model="bedrock/claude-3-5-sonnet",
+            model="bedrock/claude-sonnet-5-6",
             messages=[Message(role="user", content="Hello")],
             temperature=0.5,
             max_tokens=200,
         )
         payload = self.provider.transform_request(request)
-        assert payload["inferenceConfig"]["temperature"] == 0.5
+        assert "temperature" not in payload["inferenceConfig"]
         assert payload["inferenceConfig"]["maxTokens"] == 200
 
     def test_model_resolution(self):
-        model_id = self.provider._resolve_model_id("bedrock/claude-3-5-sonnet")
+        model_id = self.provider._resolve_model_id("bedrock/claude-sonnet-5-6")
         assert "anthropic.claude" in model_id
 
     def test_unknown_model_raises(self):
@@ -503,7 +503,7 @@ class TestBedrockTransformResponse:
             "stopReason": "end_turn",
             "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
         }
-        resp = self.provider.transform_response(raw, "bedrock/claude-3-5-sonnet")
+        resp = self.provider.transform_response(raw, "bedrock/claude-sonnet-5-6")
         assert resp.choices[0].message.content == "Hello from Bedrock!"
         assert resp.usage.prompt_tokens == 10
         assert resp.usage.total_tokens == 15
@@ -557,10 +557,10 @@ class TestProviderProperties:
         assert BedrockProvider().provider_name == "bedrock"
 
     def test_openai_supports_gpt4o(self):
-        assert OpenAIProvider().supports_model("gpt-4o")
+        assert OpenAIProvider().supports_model("gpt-6.2-sol")
 
     def test_anthropic_supports_claude(self):
-        assert AnthropicProvider().supports_model("claude-3-5-sonnet-20241022")
+        assert AnthropicProvider().supports_model("claude-sonnet-5-6")
 
     def test_bedrock_supports_mapped_models(self):
         provider = BedrockProvider()
@@ -568,6 +568,6 @@ class TestProviderProperties:
             assert provider.supports_model(model)
 
     def test_cross_provider_model_rejection(self):
-        assert not OpenAIProvider().supports_model("claude-3-5-sonnet-20241022")
-        assert not AnthropicProvider().supports_model("gpt-4o")
-        assert not BedrockProvider().supports_model("gpt-4o")
+        assert not OpenAIProvider().supports_model("claude-sonnet-5-6")
+        assert not AnthropicProvider().supports_model("gpt-6.2-sol")
+        assert not BedrockProvider().supports_model("gpt-6.2-sol")

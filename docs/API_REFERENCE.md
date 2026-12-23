@@ -32,7 +32,7 @@ OpenAI-compatible chat completion endpoint.
 
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `model` | string | ✅ | Model ID (e.g. `gpt-4o`, `gemini-1.5-pro`). Use `auto` for gateway default. |
+| `model` | string | ✅ | Model ID (e.g. `gpt-6.2-sol`, `gemini-3.8-flash`). Use `auto` for gateway default. |
 | `messages` | array | ✅ | List of `{role, content}` objects. |
 | `stream` | boolean | ❌ | If `true`, returns an SSE stream. Default: `false`. |
 | `temperature` | float | ❌ | Sampling temperature (0–2). |
@@ -114,7 +114,7 @@ Run these commands from the project root using your Python virtual environment:
   - Delete: `python scripts/cli.py tenants delete "<Name>"`
 - **API Keys**:
   - List: `python scripts/cli.py keys list`
-  - Create: `python scripts/cli.py keys create "<Tenant Name>" "<Key Name>" --limit 60 --budget 10.0 --models "gpt-4o,gemini-1.5-pro"`
+  - Create: `python scripts/cli.py keys create "<Tenant Name>" "<Key Name>" --limit 60 --budget 10.0 --models "gpt-6.2-sol,gemini-3.8-flash"`
   - Rotate: `python scripts/cli.py keys rotate <prefix>`
   - Revoke: `python scripts/cli.py keys revoke <prefix>`
 

@@ -29,7 +29,7 @@ If applicable, add screenshots to help explain your problem.
 - OS: [e.g. iOS]
 - Browser [e.g. chrome, safari]
 - Gateway Version [e.g. 1.0.0]
-- Provider/Model affected [e.g. OpenAI/gpt-4]
+- Provider/Model affected [e.g. OpenAI/gpt-6.2-sol]
 
 **Additional context**
 Add any other context about the problem here.

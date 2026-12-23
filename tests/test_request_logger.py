@@ -115,7 +115,7 @@ class TestRequestLogEntry:
     def test_to_dict_contains_all_fields(self):
         entry = RequestLogEntry(
             api_key_id="key-1",
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             provider="openai",
             prompt_tokens=10,
             completion_tokens=5,
@@ -131,7 +131,7 @@ class TestRequestLogEntry:
     def test_has_required_fields_true(self):
         entry = RequestLogEntry(
             api_key_id="key-1",
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             provider="openai",
             prompt_tokens=10,
             completion_tokens=5,
@@ -158,14 +158,14 @@ class TestRequestLogger:
 
     def test_log_stores_entry(self):
         logger = RequestLogger()
-        entry = logger.create_entry(model="gpt-4o", provider="openai")
+        entry = logger.create_entry(model="gpt-6.2-sol", provider="openai")
         logger.log(entry)
         assert len(logger.get_logs()) == 1
 
     def test_log_redacts_pii_in_error_message(self):
         rl = RequestLogger()
         entry = rl.create_entry(
-            model="gpt-4o",
+            model="gpt-6.2-sol",
             error_message="Error for user@test.com with SSN 123-45-6789",
         )
         logged = rl.log(entry)
@@ -175,7 +175,7 @@ class TestRequestLogger:
 
     def test_get_log_by_id(self):
         rl = RequestLogger()
-        entry = rl.create_entry(model="gpt-4o")
+        entry = rl.create_entry(model="gpt-6.2-sol")
         rl.log(entry)
         found = rl.get_log_by_id(entry.request_id)
         assert found is not None
@@ -192,9 +192,9 @@ class TestRequestLogger:
 
     def test_stats_after_logging(self):
         rl = RequestLogger()
-        rl.log(rl.create_entry(model="gpt-4o", cache_status="HIT"))
-        rl.log(rl.create_entry(model="gpt-4o", cache_status="MISS"))
-        rl.log(rl.create_entry(model="gpt-4o", error_status="provider_error"))
+        rl.log(rl.create_entry(model="gpt-6.2-sol", cache_status="HIT"))
+        rl.log(rl.create_entry(model="gpt-6.2-sol", cache_status="MISS"))
+        rl.log(rl.create_entry(model="gpt-6.2-sol", error_status="provider_error"))
 
         stats = rl.get_stats()
         assert stats["total"] == 3
@@ -203,7 +203,7 @@ class TestRequestLogger:
 
     def test_clear_logs(self):
         rl = RequestLogger()
-        rl.log(rl.create_entry(model="gpt-4o"))
+        rl.log(rl.create_entry(model="gpt-6.2-sol"))
         rl.clear()
         assert len(rl.get_logs()) == 0
 
@@ -218,7 +218,7 @@ class TestLoggingCompletenessProperty:
 
     @h_settings(suppress_health_check=[HealthCheck.too_slow], deadline=None)
     @given(
-        model=st.sampled_from(["gpt-4o", "gpt-4o-mini", "claude-3-5-sonnet-20241022"]),
+        model=st.sampled_from(["gpt-6.2-sol", "gpt-6-luna", "claude-sonnet-5-6"]),
         provider=st.sampled_from(["openai", "anthropic", "bedrock"]),
         prompt_tokens=st.integers(min_value=0, max_value=10000),
         completion_tokens=st.integers(min_value=0, max_value=10000),

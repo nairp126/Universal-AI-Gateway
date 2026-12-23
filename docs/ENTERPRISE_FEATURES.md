@@ -25,7 +25,7 @@ Achieve the lowest possible latency and highest availability by racing multiple 
 ```json
 {
   "ensemble_strategy": "fastest",
-  "ensemble_models": ["gpt-4o", "gemini-1.5-pro"]
+  "ensemble_models": ["gpt-6.2-sol", "gemini-3.8-flash"]
 }
 ```
 
@@ -56,10 +56,10 @@ The `RoutingEngine` dispatches requests to the optimal provider based on the req
 
 | Provider | Module | Example Models |
 | :--- | :--- | :--- |
-| OpenAI | `openai_provider.py` | `gpt-4o`, `gpt-3.5-turbo` |
-| Anthropic | `anthropic_provider.py` | `claude-3-5-sonnet`, `claude-3-opus` |
-| Google Gemini | `google_provider.py` | `gemini-1.5-pro`, `gemini-1.5-flash` |
-| AWS Bedrock | `bedrock_provider.py` | `anthropic.claude-v2`, `amazon.titan-*` |
+| OpenAI | `openai_provider.py` | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-luna` |
+| Anthropic | `anthropic_provider.py` | `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5` |
+| Google Gemini | `google_provider.py` | `gemini-3.8-flash`, `gemini-3.5-flash-lite` |
+| AWS Bedrock | `bedrock_provider.py` | `bedrock/claude-sonnet-5-6`, `bedrock/claude-haiku-5-5` |
 
 ---
 

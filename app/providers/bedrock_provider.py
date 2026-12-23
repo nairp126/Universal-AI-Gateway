@@ -1,6 +1,6 @@
 """
 AWS Bedrock provider adapter.
-Supports Requirement 3.3 (Claude via Bedrock, Llama 3).
+Supports Requirement 3.3 (Claude via Bedrock).
 """
 
 import json
@@ -39,10 +39,8 @@ logger = get_logger(__name__)
 
 # Bedrock model ID mapping (gateway name → Bedrock model ARN/ID)
 BEDROCK_MODEL_MAP = {
-    "bedrock/claude-3-5-sonnet": "anthropic.claude-3-5-sonnet-20241022-v2:0",
-    "bedrock/claude-3-5-haiku": "anthropic.claude-3-5-haiku-20241022-v1:0",
-    "bedrock/llama-3-70b": "meta.llama3-70b-instruct-v1:0",
-    "bedrock/llama-3-8b": "meta.llama3-8b-instruct-v1:0",
+    "bedrock/claude-sonnet-5-6": "global.anthropic.claude-sonnet-5-6",
+    "bedrock/claude-haiku-5-5": "global.anthropic.claude-haiku-5-5",
 }
 
 
@@ -60,7 +58,7 @@ class BedrockProvider(ProviderAdapter):
     Adapter for AWS Bedrock's Converse API.
 
     Transforms gateway requests into Bedrock-compatible format.
-    Handles both Anthropic Claude and Meta Llama models via Bedrock.
+    Handles Anthropic Claude models via Bedrock.
 
     Requests go through httpx, like the other adapters, and are signed with
     botocore's Signature Version 4 implementation.
@@ -144,12 +142,9 @@ class BedrockProvider(ProviderAdapter):
             payload["system"] = system_blocks
 
         config = payload["inferenceConfig"]
-        if request.temperature is not None:
-            config["temperature"] = request.temperature
+        # temperature and topP are not sent: current Claude models reject them
         if request.max_tokens is not None:
             config["maxTokens"] = request.max_tokens
-        if request.top_p is not None:
-            config["topP"] = request.top_p
         if request.stop:
             config["stopSequences"] = request.stop
 

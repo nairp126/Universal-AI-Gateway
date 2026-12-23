@@ -82,12 +82,9 @@ class TestProviderAdapterProperties:
             assert payload["messages"][i]["content"] == msg.content
             
         # Verify parameters
-        if request.temperature is not None:
-            assert payload["temperature"] == request.temperature
+        assert "temperature" not in payload and "top_p" not in payload
         if request.max_tokens is not None:
-            assert payload["max_tokens"] == request.max_tokens
-        if request.top_p is not None:
-            assert payload["top_p"] == request.top_p
+            assert payload["max_completion_tokens"] == request.max_tokens
 
     @settings(suppress_health_check=[HealthCheck.too_slow], deadline=None)
     @given(request=chat_request_strategy())
@@ -109,16 +106,13 @@ class TestProviderAdapterProperties:
         assert len(payload["messages"]) == len(non_system_msgs)
         
         # Params
-        if request.temperature is not None:
-            assert payload["temperature"] == request.temperature
-        if request.top_p is not None:
-            assert payload["top_p"] == request.top_p
+        assert "temperature" not in payload and "top_p" not in payload
             
-        # Anthropic MUST have max_tokens, defaulting to 4096
+        # Anthropic MUST have max_tokens, defaulting to 16000
         if request.max_tokens is not None:
             assert payload["max_tokens"] == request.max_tokens
         else:
-            assert payload["max_tokens"] == 4096
+            assert payload["max_tokens"] == 16000
 
 
 # --- Property 6: Circuit Breaker State Consistency ---

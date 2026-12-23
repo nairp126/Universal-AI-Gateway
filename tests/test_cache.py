@@ -30,7 +30,7 @@ from app.cache.cache_manager import (
 
 def _make_request(**overrides) -> ChatRequest:
     defaults = dict(
-        model="gpt-4o",
+        model="gpt-6.2-sol",
         messages=[Message(role="user", content="Hello")],
     )
     defaults.update(overrides)
@@ -41,7 +41,7 @@ def _make_response(**overrides) -> ChatResponse:
     defaults = dict(
         id="test-123",
         created=int(time.time()),
-        model="gpt-4o",
+        model="gpt-6.2-sol",
         choices=[
             Choice(
                 message=Message(role="assistant", content="Hi!"),
@@ -82,13 +82,13 @@ class TestGenerateCacheKey:
         assert generate_cache_key(req) == generate_cache_key(req)
 
     def test_same_params_same_key(self):
-        a = _make_request(model="gpt-4o", temperature=0.7)
-        b = _make_request(model="gpt-4o", temperature=0.7)
+        a = _make_request(model="gpt-6.2-sol", temperature=0.7)
+        b = _make_request(model="gpt-6.2-sol", temperature=0.7)
         assert generate_cache_key(a) == generate_cache_key(b)
 
     def test_different_model_different_key(self):
-        a = _make_request(model="gpt-4o")
-        b = _make_request(model="gpt-4o-mini")
+        a = _make_request(model="gpt-6.2-sol")
+        b = _make_request(model="gpt-6-luna")
         assert generate_cache_key(a) != generate_cache_key(b)
 
     def test_different_messages_different_key(self):

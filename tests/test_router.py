@@ -24,14 +24,14 @@ from app.services.router import (
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_request(model="gpt-4o") -> ChatRequest:
+def _make_request(model="gpt-6.2-sol") -> ChatRequest:
     return ChatRequest(
         model=model,
         messages=[Message(role="user", content="Hello")],
     )
 
 
-def _make_response(model="gpt-4o") -> ChatResponse:
+def _make_response(model="gpt-6.2-sol") -> ChatResponse:
     return ChatResponse(
         id="test-123",
         created=int(time.time()),
@@ -68,18 +68,18 @@ class TestModelResolution:
         self.engine = RoutingEngine()
 
     def test_explicit_openai_model(self):
-        model, provider, reason = self.engine.resolve_provider("gpt-4o")
-        assert model == "gpt-4o"
+        model, provider, reason = self.engine.resolve_provider("gpt-6.2-sol")
+        assert model == "gpt-6.2-sol"
         assert provider == "openai"
         assert reason == "explicit_model"
 
     def test_explicit_anthropic_model(self):
-        model, provider, reason = self.engine.resolve_provider("claude-3-5-sonnet-20241022")
+        model, provider, reason = self.engine.resolve_provider("claude-sonnet-5-6")
         assert provider == "anthropic"
         assert reason == "explicit_model"
 
     def test_explicit_bedrock_model(self):
-        model, provider, reason = self.engine.resolve_provider("bedrock/claude-3-5-sonnet")
+        model, provider, reason = self.engine.resolve_provider("bedrock/claude-sonnet-5-6")
         assert provider == "bedrock"
         assert reason == "explicit_model"
 
@@ -130,7 +130,7 @@ class TestRouteRequest:
         engine = RoutingEngine()
         engine._providers = {"openai": _mock_provider("openai", succeed=True)}
 
-        request = _make_request("gpt-4o")
+        request = _make_request("gpt-6.2-sol")
         response, decision = await engine.route_request(request, request_id="test-1")
 
         assert response.id == "test-123"
@@ -146,7 +146,7 @@ class TestRouteRequest:
             "anthropic": _mock_provider("anthropic", succeed=True),
         }
 
-        request = _make_request("gpt-4o")
+        request = _make_request("gpt-6.2-sol")
         response, decision = await engine.route_request(request)
 
         assert decision.fallback_attempted is True
@@ -162,7 +162,7 @@ class TestRouteRequest:
             "bedrock": _mock_provider("bedrock", succeed=False),
         }
 
-        request = _make_request("gpt-4o")
+        request = _make_request("gpt-6.2-sol")
         with pytest.raises(ProviderError, match="All providers failed"):
             await engine.route_request(request)
 
@@ -177,8 +177,8 @@ class TestRoutingDecision:
     def test_decision_to_dict(self):
         d = RoutingDecision(
             request_id="req-1",
-            original_model="gpt-4o",
-            resolved_model="gpt-4o",
+            original_model="gpt-6.2-sol",
+            resolved_model="gpt-6.2-sol",
             provider="openai",
             reason="explicit_model",
             latency_ms=42.5,
@@ -193,8 +193,8 @@ class TestRoutingDecision:
         engine = RoutingEngine()
         engine._providers = {"openai": _mock_provider("openai", succeed=True)}
 
-        await engine.route_request(_make_request("gpt-4o"), request_id="r1")
-        await engine.route_request(_make_request("gpt-4o"), request_id="r2")
+        await engine.route_request(_make_request("gpt-6.2-sol"), request_id="r1")
+        await engine.route_request(_make_request("gpt-6.2-sol"), request_id="r2")
 
         decisions = engine.get_recent_decisions()
         assert len(decisions) == 2
@@ -215,8 +215,8 @@ class TestRoutingStats:
         engine = RoutingEngine()
         engine._providers = {"openai": _mock_provider("openai", succeed=True)}
 
-        await engine.route_request(_make_request("gpt-4o"))
-        await engine.route_request(_make_request("gpt-4o"))
+        await engine.route_request(_make_request("gpt-6.2-sol"))
+        await engine.route_request(_make_request("gpt-6.2-sol"))
 
         stats = engine.get_routing_stats()
         assert stats["total"] == 2
@@ -250,7 +250,7 @@ class TestRoutingDecisionLoggingProperty:
 
     @pytest.mark.asyncio
     @h_settings(suppress_health_check=[HealthCheck.too_slow], deadline=None, max_examples=10)
-    @given(model=st.sampled_from(["gpt-4o", "gpt-4o-mini", "gpt-3.5-turbo"]))
+    @given(model=st.sampled_from(["gpt-6.2-sol", "gpt-6-luna", "gpt-6-luna"]))
     async def test_every_route_produces_decision(self, model):
         """
         Property 20: Every call to route_request MUST produce exactly
@@ -296,7 +296,7 @@ class TestFallbackChainProperty:
         }
 
         with pytest.raises(ProviderError):
-            await engine.route_request(_make_request("gpt-4o"))
+            await engine.route_request(_make_request("gpt-6.2-sol"))
 
         # Verify: primary called first, then fallbacks in order
         assert calls[0] == "openai"

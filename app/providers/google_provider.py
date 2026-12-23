@@ -67,9 +67,8 @@ class GoogleProvider(ProviderAdapter):
     @property
     def supported_models(self) -> List[str]:
         return [
-            "gemini-1.5-pro",
-            "gemini-1.5-flash",
-            "gemini-1.0-pro",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
         ]
 
     def transform_request(self, request: ChatRequest) -> dict:

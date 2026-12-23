@@ -28,7 +28,7 @@ from app.schemas.chat import ChatRequest
 logger = logging.getLogger(__name__)
 
 # Default model when no model is specified (Requirement 4.2)
-DEFAULT_MODEL = "gpt-4o"
+DEFAULT_MODEL = "gpt-6.2-sol"
 
 # Fallback chains: if the primary provider fails, try these in order (Requirement 4.3)
 FALLBACK_CHAINS: Dict[str, List[str]] = {
@@ -40,10 +40,10 @@ FALLBACK_CHAINS: Dict[str, List[str]] = {
 
 # Default model per provider (used during fallback)
 PROVIDER_DEFAULT_MODELS: Dict[str, str] = {
-    "openai": "gpt-4o",
-    "anthropic": "claude-3-5-sonnet-20241022",
-    "google": "gemini-1.5-flash",
-    "bedrock": "bedrock/claude-3-5-sonnet",
+    "openai": "gpt-6.2-sol",
+    "anthropic": "claude-sonnet-5-6",
+    "google": "gemini-3.8-flash",
+    "bedrock": "bedrock/claude-sonnet-5-6",
 }
 
 

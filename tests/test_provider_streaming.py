@@ -69,16 +69,16 @@ BEDROCK = (
 )
 
 OPENAI = _sse(
-    {"model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "delta": {"content": "Hello"}}], "usage": None},
-    {"model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}], "usage": None},
-    {"model": "gpt-4o-2024-08-06", "choices": [], "usage": {"prompt_tokens": 25, "completion_tokens": 15}},
+    {"model": "gpt-6.2-sol-2024-08-06", "choices": [{"index": 0, "delta": {"content": "Hello"}}], "usage": None},
+    {"model": "gpt-6.2-sol-2024-08-06", "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}], "usage": None},
+    {"model": "gpt-6.2-sol-2024-08-06", "choices": [], "usage": {"prompt_tokens": 25, "completion_tokens": 15}},
 ) + b"data: [DONE]\n\n"
 
 CASES = [
-    (AnthropicProvider, "claude-3-5-haiku-20241022", ANTHROPIC),
-    (GoogleProvider, "gemini-1.5-flash", GEMINI),
-    (BedrockProvider, "bedrock/claude-3-5-haiku", BEDROCK),
-    (OpenAIProvider, "gpt-4o", OPENAI),
+    (AnthropicProvider, "claude-haiku-5-5", ANTHROPIC),
+    (GoogleProvider, "gemini-3.5-flash-lite", GEMINI),
+    (BedrockProvider, "bedrock/claude-haiku-5-5", BEDROCK),
+    (OpenAIProvider, "gpt-6.2-sol", OPENAI),
 ]
 
 
@@ -155,17 +155,17 @@ async def test_error_event_inside_a_stream_is_raised():
     provider, _ = _provider(BedrockProvider, body)
 
     with pytest.raises(ProviderError, match="slow down"):
-        [chunk async for chunk in provider.stream_completion(_request("bedrock/llama-3-8b"))]
+        [chunk async for chunk in provider.stream_completion(_request("bedrock/claude-haiku-5-5"))]
 
 
 @pytest.mark.asyncio
 async def test_bedrock_requests_are_signed():
     provider, seen = _provider(BedrockProvider, BEDROCK)
 
-    [chunk async for chunk in provider.stream_completion(_request("bedrock/claude-3-5-haiku"))]
+    [chunk async for chunk in provider.stream_completion(_request("bedrock/claude-haiku-5-5"))]
 
     assert seen[0].headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=test-key/")
-    assert "%3A0/converse-stream" in str(seen[0].url)
+    assert "/model/global.anthropic.claude-haiku-5-5/converse-stream" in str(seen[0].url)
 
 
 @pytest.mark.asyncio
@@ -192,7 +192,7 @@ async def test_cost_is_recorded_when_the_client_disconnects(monkeypatch):
     monkeypatch.setattr(routes._budget_manager, "add_cost", add_cost)
     monkeypatch.setattr(routes.request_logger, "log_request_async", log)
     response = await routes._handle_streaming(
-        _request("gpt-4o"), "r1", "c1", 0.0, MagicMock(), "tenant-1"
+        _request("gpt-6.2-sol"), "r1", "c1", 0.0, MagicMock(), "tenant-1"
     )
 
     async def consume():

@@ -10,7 +10,7 @@ def test_chat_sync():
         "Content-Type": "application/json"
     }
     payload = {
-        "model": "gpt-3.5-turbo",
+        "model": "gpt-6-luna",
         "messages": [{"role": "user", "content": "Hello, gateway!"}],
         "stream": False
     }
@@ -29,7 +29,7 @@ def test_chat_stream():
         "Content-Type": "application/json"
     }
     payload = {
-        "model": "gpt-3.5-turbo",
+        "model": "gpt-6-luna",
         "messages": [{"role": "user", "content": "Tell me a long story."}],
         "stream": True
     }
@@ -50,7 +50,7 @@ def test_gemini_routing():
         "Content-Type": "application/json"
     }
     payload = {
-        "model": "gemini-1.5-pro",
+        "model": "gemini-3.8-flash",
         "messages": [{"role": "user", "content": "Hi Gemini!"}],
         "stream": False
     }

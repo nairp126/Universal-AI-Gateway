@@ -59,23 +59,24 @@ class OpenAIProvider(ProviderAdapter):
 
     @property
     def supported_models(self) -> List[str]:
-        return ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"]
+        return ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]
 
     def transform_request(self, request: ChatRequest) -> dict:
-        """OpenAI request format is the same as gateway format."""
+        """
+        OpenAI request format is close to the gateway format.
+
+        temperature and top_p are not sent: GPT-6 models reject them.
+        """
         payload = {
             "model": request.model,
             "messages": [m.model_dump() for m in request.messages],
         }
-        if request.temperature is not None:
-            payload["temperature"] = request.temperature
         if request.max_tokens is not None:
-            payload["max_tokens"] = request.max_tokens
-        if request.top_p is not None:
-            payload["top_p"] = request.top_p
+            payload["max_completion_tokens"] = request.max_tokens
         if request.stream:
             payload["stream"] = True
-        if request.stop:
+        # gpt-6-luna does not support stop sequences
+        if request.stop and request.model != "gpt-6-luna":
             payload["stop"] = request.stop
         if request.presence_penalty:
             payload["presence_penalty"] = request.presence_penalty

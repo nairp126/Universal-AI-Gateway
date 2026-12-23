@@ -12,21 +12,12 @@ from app.schemas.chat import ChatRequest, ChatResponse, Message
 
 logger = logging.getLogger(__name__)
 
-# Model → tiktoken encoding mapping
+# Model → tiktoken encoding mapping. These are estimates, used only when a
+# provider does not report token counts.
 MODEL_ENCODINGS = {
-    # OpenAI models use cl100k_base or o200k_base
-    "gpt-4o": "o200k_base",
-    "gpt-4o-mini": "o200k_base",
-    "gpt-4-turbo": "cl100k_base",
-    "gpt-3.5-turbo": "cl100k_base",
-    # Anthropic / Bedrock — tiktoken doesn't have native support,
-    # so we use cl100k_base as a reasonable approximation
-    "claude-3-5-sonnet-20241022": "cl100k_base",
-    "claude-3-5-haiku-20241022": "cl100k_base",
-    "bedrock/claude-3-5-sonnet": "cl100k_base",
-    "bedrock/claude-3-5-haiku": "cl100k_base",
-    "bedrock/llama-3-70b": "cl100k_base",
-    "bedrock/llama-3-8b": "cl100k_base",
+    "gpt-6.2-astra": "o200k_base",
+    "gpt-6.2-sol": "o200k_base",
+    "gpt-6-luna": "o200k_base",
 }
 
 # Fallback encoding when model isn't in the map
