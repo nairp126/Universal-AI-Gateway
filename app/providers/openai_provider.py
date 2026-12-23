@@ -149,8 +149,9 @@ class OpenAIProvider(ProviderAdapter):
             except (httpx.TimeoutException,):
                 await self._circuit.record_failure()
                 raise ProviderTimeoutError(self.provider_name, self._timeout)
-            except ProviderError:
-                await self._circuit.record_failure()
+            except ProviderError as exc:
+                if exc.status_code not in (400, 413, 422):
+                    await self._circuit.record_failure()
                 raise
             except Exception as e:
                 await self._circuit.record_failure()
@@ -197,8 +198,9 @@ class OpenAIProvider(ProviderAdapter):
         except httpx.TimeoutException:
             await self._circuit.record_failure()
             raise ProviderTimeoutError(self.provider_name, self._timeout)
-        except ProviderError:
-            await self._circuit.record_failure()
+        except ProviderError as exc:
+            if exc.status_code not in (400, 413, 422):
+                await self._circuit.record_failure()
             raise
 
     async def health_check(self) -> bool:

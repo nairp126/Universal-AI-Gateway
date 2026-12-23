@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 from collections import deque
 
+import httpx
+
 from app.providers.base import (
     ProviderAdapter,
     ProviderError,
@@ -86,6 +88,17 @@ class RoutingDecision:
             "success": self.success,
             "error": self.error,
         }
+
+
+async def _resume(first, stream):
+    """The stream again, including the chunk already taken from it."""
+    try:
+        if first is not None:
+            yield first
+        async for chunk in stream:
+            yield chunk
+    finally:
+        await stream.aclose()
 
 
 class RoutingEngine:
@@ -224,12 +237,12 @@ class RoutingEngine:
                 decision.success = True
                 self._record_decision(decision)
                 return response, decision
-            except ProviderError as exc:
+            except (ProviderError, httpx.HTTPError) as exc:
                 logger.warning(
                     "Primary provider %s failed for %s: %s",
                     provider_name, resolved_model, exc,
                 )
-                if exc.status_code in _CLIENT_ERRORS:
+                if getattr(exc, "status_code", None) in _CLIENT_ERRORS:
                     raise  # another provider would reject it too
                 decision.error = str(exc)
                 if isinstance(exc, ProviderTimeoutError):
@@ -261,7 +274,7 @@ class RoutingEngine:
                 decision.success = True
                 self._record_decision(decision)
                 return response, decision
-            except ProviderError as exc:
+            except (ProviderError, httpx.HTTPError) as exc:
                 logger.warning(
                     "Fallback provider %s failed: %s", fb_provider_name, exc,
                 )
@@ -283,10 +296,13 @@ class RoutingEngine:
         raise failure
 
     async def stream_request(
-        self, request: ChatRequest, request_id: str
+        self, request: ChatRequest, request_id: str, allowed: Optional[List[str]] = None
     ) -> Tuple[Any, RoutingDecision]:
         """
-        Route a streaming request to the appropriate provider.
+        Route a streaming request, failing over until a provider starts to answer.
+
+        Once the first chunk has arrived the choice is final, because the client
+        has to receive one model's answer from start to finish.
         """
         # Mock LLM (Requirement 3.3) for testing
         if os.getenv("MOCK_LLM", "false").lower() == "true":
@@ -309,10 +325,6 @@ class RoutingEngine:
             return mock_generator(), decision
 
         resolved_model, provider_name, reason = self.resolve_provider(request.model)
-        provider = self.get_provider(provider_name)
-        if not provider:
-            raise ProviderError(f"No provider found for model {request.model}", provider=provider_name)
-            
         decision = RoutingDecision(
             request_id=request_id,
             provider=provider_name,
@@ -320,17 +332,50 @@ class RoutingEngine:
             resolved_model=resolved_model,
             reason=reason,
         )
-        
-        try:
+
+        candidates = [(provider_name, resolved_model)] + [
+            (name, PROVIDER_DEFAULT_MODELS[name])
+            for name in self.get_fallback_chain(provider_name)
+            if name in PROVIDER_DEFAULT_MODELS
+            and (not allowed or PROVIDER_DEFAULT_MODELS[name] in allowed)
+        ]
+        for index, (name, model) in enumerate(candidates):
+            provider = self.get_provider(name)
+            if not provider:
+                continue
+            if index:
+                decision.fallback_attempted = True
+                decision.fallback_providers.append(name)
+
             # stream_completion is an async generator, so it is not awaited.
-            stream = provider.stream_completion(request.model_copy(update={"model": resolved_model}))
-            decision.success = True
+            stream = provider.stream_completion(request.model_copy(update={"model": model}))
+            try:
+                first = await anext(stream, None)
+            except (ProviderError, httpx.HTTPError) as exc:
+                logger.warning("Provider %s could not start a stream for %s: %s", name, model, exc)
+                if getattr(exc, "status_code", None) in _CLIENT_ERRORS:
+                    raise  # another provider would reject it too
+                decision.error = str(exc)
+                if isinstance(exc, (ProviderTimeoutError, httpx.ReadTimeout)):
+                    decision.timed_out.append(model)
+                continue
+
+            decision.provider = name
+            decision.resolved_model = model
+            if index:
+                decision.reason = f"fallback_from_{provider_name}"
             self._record_decision(decision)
-            return stream, decision
-        except Exception as e:
-            logger.error(f"Streaming failed for {provider_name}: {e}")
-            # Simplified fallback for streaming (can be enhanced)
-            raise ProviderError(f"Streaming failed: {e}", provider=provider_name)
+            return _resume(first, stream), decision
+
+        decision.success = False
+        self._record_decision(decision)
+        failure = ProviderError(
+            message=f"All providers failed for model {resolved_model}",
+            provider=provider_name,
+            status_code=503,
+        )
+        failure.timed_out = decision.timed_out  # these may still be billed
+        raise failure
 
     # ------------------------------------------------------------------
     # Decision logging (Requirement 4.4)

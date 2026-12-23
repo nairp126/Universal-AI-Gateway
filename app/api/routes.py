@@ -32,7 +32,7 @@ from app.services.ensembler import ModelEnsembler
 from app.cache.cache_manager import CacheManager, generate_cache_key
 from app.services.budget_manager import BudgetManager, BudgetExceededError, BudgetUnavailableError
 from app.services.spending import cost_of, estimate_input_tokens, worst_case_cost
-from app.providers.base import ProviderError, ProviderTimeoutError
+from app.providers.base import ProviderError
 from app.services.prompt_safety import PromptSafetyScrubber, SecurityPolicyViolation
 from app.core.tracing import get_tracer
 from app.core.config import get_settings
@@ -418,13 +418,15 @@ async def _handle_streaming(
         model_used = chat_request.model
         reported_usage = {}
         started = False
-        timed_out = False
+        cancelled = False
+        unreported = []  # models that timed out and may still bill
         
         try:
             with tracer.start_as_current_span("provider_stream_invoke"):
                 stream_obj, decision = await _routing_engine.stream_request(
-                    chat_request, request_id=request_id
+                    chat_request, request_id=request_id, allowed=allowed
                 )
+                unreported = decision.timed_out
                 provider_used = decision.provider
                 model_used = decision.resolved_model
                 
@@ -449,10 +451,13 @@ async def _handle_streaming(
                     yield chunk
                 yield "data: [DONE]\n\n"
         except Exception as exc:
-            timed_out = isinstance(exc, ProviderTimeoutError)
+            unreported = getattr(exc, "timed_out", unreported)
             logger.error("Streaming failed [%s]: %s", correlation_id, exc)
             err = build_error_response("provider_error", str(exc), correlation_id)
             yield f"data: {json.dumps(err.model_dump())}\n\n"
+        except BaseException:
+            cancelled = True
+            raise
         finally:
             # A client that disconnects cancels this task. Shield the accounting,
             # or leaving early would skip the budget charge and the request log.
@@ -464,7 +469,7 @@ async def _handle_streaming(
                 # A request that failed before any output costs nothing.
                 prompt_tokens = reported_usage.get("prompt_tokens")
                 if prompt_tokens is None:
-                    prompt_tokens = count_request_tokens(chat_request) if started else 0
+                    prompt_tokens = count_request_tokens(chat_request) if started or cancelled else 0
                 completion_tokens = reported_usage.get("completion_tokens")
                 if completion_tokens is None:
                     completion_tokens = count_text_tokens(final_content, model_used) if final_content else 0
@@ -475,8 +480,8 @@ async def _handle_streaming(
                 # 3. Budget Tracking
                 if reservation:
                     spent = Decimal(str(cost_data["cost_usd"]))
-                    if timed_out and not started:
-                        spent = cost_of(model_used, input_estimate, chat_request.max_tokens)
+                    for model in unreported:
+                        spent += cost_of(model, input_estimate, chat_request.max_tokens)
                     await _budget_manager.settle(reservation, spent)
 
                 # 4. Record final metrics
