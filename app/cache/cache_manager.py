@@ -15,6 +15,7 @@ import uuid
 
 from app.cache.redis import RedisManager, redis_manager
 from app.core.config import get_settings
+from app.providers.content import images_of, text_of, uses_tools
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.embeddings import get_embedding
 
@@ -34,6 +35,11 @@ def _scope(request: ChatRequest, namespace: str) -> str:
     """Tag for the semantic cache: entries only match within one tenant and model."""
     raw = "|".join([namespace, request.model, str(request.max_tokens), json.dumps(request.stop)])
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _text_only(request: ChatRequest) -> bool:
+    """Similar text does not mean the same answer when images or tools are involved."""
+    return not uses_tools(request) and not any(images_of(m.content) for m in request.messages)
 
 
 def generate_cache_key(request: ChatRequest, namespace: str = "") -> str:
@@ -60,6 +66,8 @@ def generate_cache_key(request: ChatRequest, namespace: str = "") -> str:
         str(request.top_p) if request.top_p is not None else "none",
         json.dumps(request.stop),
         namespace,  # one tenant never sees another's responses
+        json.dumps([t.model_dump() for t in request.tools or []], sort_keys=True),
+        json.dumps(request.tool_choice, sort_keys=True),
     ]
 
     raw = "|".join(key_components)
@@ -142,11 +150,11 @@ class CacheManager:
                 logger.warning("Failed to deserialize exact cache entry %s: %s", key, exc)
 
         # Semantic fallback (Requirement R7-3)
-        if request and self._settings.cache.semantic_cache_enabled:
+        if request and self._settings.cache.semantic_cache_enabled and _text_only(request):
             await self._init_semantic_index()
             try:
                 # Combine all messages to infer intent
-                prompt_text = "\n".join([m.content for m in request.messages])
+                prompt_text = "\n".join([text_of(m.content) for m in request.messages])
                 prompt_embedding = await get_embedding(prompt_text)
                 
                 if prompt_embedding:
@@ -232,7 +240,7 @@ class CacheManager:
         success = await self._redis.set(key, payload, ttl=ttl)
         
         # Populate semantic cache asynchronously
-        if success and request and self._settings.cache.semantic_cache_enabled:
+        if success and request and self._settings.cache.semantic_cache_enabled and _text_only(request):
             import asyncio
             task = asyncio.create_task(self._set_semantic(request, response, ttl, namespace))
             task.add_done_callback(
@@ -246,7 +254,7 @@ class CacheManager:
         """Background coroutine to populate the vector search index."""
         try:
             await self._init_semantic_index()
-            prompt_text = "\n".join([m.content for m in request.messages])
+            prompt_text = "\n".join([text_of(m.content) for m in request.messages])
             prompt_embedding = await get_embedding(prompt_text)
             
             if prompt_embedding:

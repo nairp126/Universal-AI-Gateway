@@ -24,6 +24,7 @@ from app.api.dependencies import authenticate_api_key, enforce_rate_limits
 from app.middleware.error_handler import GlobalExceptionMiddleware
 from app.middleware.security import SecurityHeadersMiddleware
 from app.middleware.auth import AuthenticationMiddleware
+from app.middleware.body_limit import BodyLimitMiddleware
 from app.middleware.rate_limit import RateLimitMiddleware
 
 # Import services (for /metrics endpoint)
@@ -109,6 +110,7 @@ def create_app() -> FastAPI:
 
     # 3. Rate limiting (Requirement 7.2, 7.3)
     app.add_middleware(RateLimitMiddleware)
+    app.add_middleware(BodyLimitMiddleware)
 
     # 2. Authentication (Requirement 2.2, 2.3)
     app.add_middleware(AuthenticationMiddleware)

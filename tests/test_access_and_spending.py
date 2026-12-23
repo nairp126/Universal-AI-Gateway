@@ -87,3 +87,13 @@ async def test_ensemble_charges_every_model(strategy):
     )
     assert one > Decimal("0")
     assert three == one * 3
+
+
+@pytest.mark.asyncio
+async def test_oversized_requests_are_refused(monkeypatch):
+    from app.core.config import get_settings
+
+    _as_key("t-large")
+    monkeypatch.setattr(get_settings().security, "max_request_bytes", 200)
+    response = await _post(model="gpt-6-luna", messages=[{"role": "user", "content": "x" * 500}])
+    assert response.status_code == 413

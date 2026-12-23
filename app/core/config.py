@@ -142,6 +142,9 @@ class SecuritySettings(BaseSettings):
             return [origin.strip() for origin in v.split(",")]
         return v
 
+    # Inline images make requests large
+    max_request_bytes: int = Field(default=10_000_000, validation_alias="MAX_REQUEST_BYTES")
+
 
 class Settings(BaseSettings):
     """Main application settings"""

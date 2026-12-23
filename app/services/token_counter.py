@@ -3,11 +3,13 @@ Token counting service using tiktoken.
 Supports Requirements 9.1, 9.2, 9.4.
 """
 
+import json
 import logging
 from typing import List
 
 import tiktoken
 
+from app.providers.content import images_of, text_of
 from app.schemas.chat import ChatRequest, ChatResponse, Message
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,8 @@ DEFAULT_ENCODING = "cl100k_base"
 TOKENS_PER_MESSAGE = 3  # <|start|>{role/name}\n
 TOKENS_REPLY_OVERHEAD = 3  # assistant reply priming
 
+
+IMAGE_TOKENS = 5000
 
 def _get_encoding(model: str) -> tiktoken.Encoding:
     """Get the tiktoken encoding for a model."""
@@ -53,7 +57,11 @@ def count_message_tokens(messages: List[Message], model: str) -> int:
     for msg in messages:
         total += TOKENS_PER_MESSAGE
         total += len(encoding.encode(msg.role))
-        total += len(encoding.encode(msg.content or ""))
+        total += len(encoding.encode(text_of(msg.content)))
+        # Images are billed by size, which is unknown here, so assume a large one
+        total += IMAGE_TOKENS * len(images_of(msg.content))
+        for call in msg.tool_calls or []:
+            total += len(encoding.encode(call.function.name + call.function.arguments))
         if msg.name:
             total += len(encoding.encode(msg.name))
 
@@ -78,7 +86,11 @@ def count_text_tokens(text: str, model: str) -> int:
 
 def count_request_tokens(request: ChatRequest) -> int:
     """Count input (prompt) tokens for a ChatRequest."""
-    return count_message_tokens(request.messages, request.model)
+    total = count_message_tokens(request.messages, request.model)
+    if request.tools:
+        definitions = json.dumps([tool.model_dump(exclude_none=True) for tool in request.tools])
+        total += count_text_tokens(definitions, request.model)
+    return total
 
 
 def extract_response_tokens(response: ChatResponse) -> dict:
@@ -96,7 +108,10 @@ def extract_response_tokens(response: ChatResponse) -> dict:
 
     # If provider didn't report completion tokens, count locally
     if completion == 0 and response.choices:
-        content = response.choices[0].message.content or ""
+        message = response.choices[0].message
+        content = text_of(message.content) + "".join(
+            call.function.name + call.function.arguments for call in message.tool_calls or []
+        )
         completion = count_text_tokens(content, response.model)
 
     total = prompt + completion

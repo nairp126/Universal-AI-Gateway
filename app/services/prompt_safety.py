@@ -6,6 +6,7 @@ jailbreaks, or unauthorized system prompt manipulations.
 
 from typing import Tuple
 import re
+from app.providers.content import text_of
 from app.schemas.chat import ChatRequest
 from app.core.logging import get_logger
 
@@ -44,7 +45,7 @@ class PromptSafetyScrubber:
         Returns (False, matched_pattern) if an injection is suspected.
         """
         for message in request.messages:
-            raw_content = message.content.lower().strip()
+            raw_content = text_of(message.content).lower().strip()
             
             # Normalize: remove non-alphanumeric and collapse whitespace
             normalized_content = re.sub(r'[^a-z0-9\s]', '', raw_content)

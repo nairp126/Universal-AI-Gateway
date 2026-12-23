@@ -20,6 +20,8 @@ from app.providers.base import (
 )
 from app.providers.circuit_breaker import CircuitBreaker
 from app.providers.retry import retry_with_backoff
+from app.providers import openai_responses
+from app.providers.content import uses_tools, wire_id
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
@@ -31,6 +33,16 @@ from app.schemas.chat import (
 logger = get_logger(__name__)
 
 OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+
+def _message(message) -> dict:
+    """A gateway message in Chat Completions form."""
+    data = message.model_dump(exclude_none=True)
+    for call in data.get("tool_calls", []):
+        call["id"] = wire_id(call["id"])
+    if "tool_call_id" in data:
+        data["tool_call_id"] = wire_id(data["tool_call_id"])
+    return data
 
 
 class OpenAIProvider(ProviderAdapter):
@@ -61,6 +73,10 @@ class OpenAIProvider(ProviderAdapter):
     def supported_models(self) -> List[str]:
         return ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]
 
+    @staticmethod
+    def _needs_responses(request: ChatRequest) -> bool:
+        return request.model in openai_responses.RESPONSES_ONLY_FOR_TOOLS and uses_tools(request)
+
     def transform_request(self, request: ChatRequest) -> dict:
         """
         OpenAI request format is close to the gateway format.
@@ -69,8 +85,14 @@ class OpenAIProvider(ProviderAdapter):
         """
         payload = {
             "model": request.model,
-            "messages": [m.model_dump() for m in request.messages],
+            "messages": [_message(m) for m in request.messages],
         }
+        if request.tools:
+            # Only gpt-6-luna gets here with tools, and only without reasoning
+            payload["tools"] = [t.model_dump(exclude_none=True) for t in request.tools]
+            payload["reasoning_effort"] = "none"
+            if request.tool_choice:
+                payload["tool_choice"] = request.tool_choice
         if request.max_tokens is not None:
             payload["max_completion_tokens"] = request.max_tokens
         if request.stream:
@@ -94,7 +116,8 @@ class OpenAIProvider(ProviderAdapter):
                     index=c.get("index", 0),
                     message=Message(
                         role=msg.get("role", "assistant"),
-                        content=msg.get("content", ""),
+                        content=msg.get("content") if msg.get("tool_calls") else msg.get("content") or "",
+                        tool_calls=msg.get("tool_calls"),
                     ),
                     finish_reason=c.get("finish_reason", "stop"),
                 )
@@ -139,13 +162,20 @@ class OpenAIProvider(ProviderAdapter):
                 usage=Usage(prompt_tokens=10, completion_tokens=20, total_tokens=30)
             )
 
+        responses = self._needs_responses(request)
+
         async def _do_request():
-            payload = self.transform_request(request)
+            if responses:
+                path, payload = "/responses", openai_responses.transform_request(request)
+                convert = openai_responses.transform_response
+            else:
+                path, payload = "/chat/completions", self.transform_request(request)
+                convert = self.transform_response
             try:
-                resp = await self._client.post("/chat/completions", json=payload)
+                resp = await self._client.post(path, json=payload)
                 self._handle_error_response(resp)
                 await self._circuit.record_success()
-                return self.transform_response(resp.json(), request.model)
+                return convert(resp.json(), request.model)
             except (httpx.TimeoutException,):
                 await self._circuit.record_failure()
                 raise ProviderTimeoutError(self.provider_name, self._timeout)
@@ -177,18 +207,26 @@ class OpenAIProvider(ProviderAdapter):
             )
 
         request_copy = request.model_copy(update={"stream": True})
-        payload = self.transform_request(request_copy)
-        # Ask for real token counts in a final chunk, for cost tracking
-        payload["stream_options"] = {"include_usage": True}
+        responses = self._needs_responses(request)
+        if responses:
+            path, payload = "/responses", openai_responses.transform_request(request_copy)
+        else:
+            path, payload = "/chat/completions", self.transform_request(request_copy)
+            # Ask for real token counts in a final chunk, for cost tracking
+            payload["stream_options"] = {"include_usage": True}
 
         try:
             async with self._client.stream(
-                "POST", "/chat/completions", json=payload
+                "POST", path, json=payload
             ) as resp:
                 if resp.status_code != 200:
                     await resp.aread()  # the error body is needed below
                 self._handle_error_response(resp)
                 await self._circuit.record_success()
+                if responses:
+                    async for chunk in openai_responses.stream_chunks(resp, request.model):
+                        yield chunk
+                    return
                 async for line in resp.aiter_lines():
                     if line.startswith("data: "):
                         yield line + "\n\n"

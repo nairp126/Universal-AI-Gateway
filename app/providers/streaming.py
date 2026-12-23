@@ -39,6 +39,15 @@ class ChunkBuilder:
     def text(self, text: str) -> str:
         return self._sse([{"index": 0, "delta": {"content": text}, "finish_reason": None}])
 
+    def tool_call(self, index: int, call_id: Optional[str] = None, name: Optional[str] = None,
+                  arguments: str = "") -> str:
+        """The start of a tool call (with id and name), or more of its arguments."""
+        call = {"index": index, "function": {"arguments": arguments}}
+        if call_id:
+            call.update(id=call_id, type="function")
+            call["function"]["name"] = name
+        return self._sse([{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": None}])
+
     def finish(self, reason: str) -> str:
         return self._sse([{"index": 0, "delta": {}, "finish_reason": reason}])
 

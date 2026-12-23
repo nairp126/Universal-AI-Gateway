@@ -3,6 +3,7 @@ Google Gemini provider adapter.
 Supports Requirement 21 (Google Gemini support).
 """
 
+import json
 import time
 import uuid
 from typing import AsyncIterator, List
@@ -21,7 +22,13 @@ from app.providers.base import (
 from app.providers.circuit_breaker import CircuitBreaker
 from app.providers.retry import retry_with_backoff
 from app.providers.streaming import ChunkBuilder, iter_sse_data
+from app.providers.content import (
+    arguments_of, choice_name, new_call_id, pack_signature, parse_data_url,
+    text_of, turns, unpack_signature, wire_id,
+)
 from app.schemas.chat import (
+    FunctionCall,
+    ToolCall,
     ChatRequest,
     ChatResponse,
     Choice,
@@ -42,6 +49,43 @@ FINISH_REASONS = {
     "RECITATION": "content_filter",
     "OTHER": "stop",
 }
+
+
+def _parts(message, call_names: dict) -> list:
+    """One gateway message as Gemini parts."""
+    if message.role == "tool":
+        name = call_names.get(wire_id(message.tool_call_id), message.name or "tool")
+        return [{"functionResponse": {"name": name, "response": {"result": message.content}}}]
+    if isinstance(message.content, str):
+        parts = [{"text": message.content}] if message.content else []
+    else:
+        parts = []
+        for part in message.content or []:
+            if part.type == "text":
+                parts.append({"text": part.text})
+            else:
+                media_type, data = parse_data_url(part.image_url.url)
+                parts.append({"inlineData": {"mimeType": media_type, "data": data}})
+    for call in message.tool_calls or []:
+        entry = {"functionCall": {"name": call.function.name, "args": arguments_of(call)}}
+        signature = unpack_signature(call.id)
+        if signature:
+            entry["thoughtSignature"] = signature
+        parts.append(entry)
+    return parts
+
+
+def _tool_calls(parts: list) -> list:
+    """(id, name, arguments) of the function calls in a response."""
+    return [
+        (
+            pack_signature(new_call_id(), p.get("thoughtSignature", "")),
+            p["functionCall"]["name"],
+            json.dumps(p["functionCall"].get("args", {})),
+        )
+        for p in parts
+        if "functionCall" in p
+    ]
 
 
 class GoogleProvider(ProviderAdapter):
@@ -79,18 +123,21 @@ class GoogleProvider(ProviderAdapter):
         
         Gemini Roles: 'user', 'model'. Optional 'system_instruction' for system prompt.
         """
-        contents = []
-        system_instruction = None
-
-        for msg in request.messages:
-            if msg.role == "system":
-                system_instruction = {"parts": [{"text": msg.content}]}
-            else:
-                role = "user" if msg.role == "user" else "model"
-                contents.append({
-                    "role": role,
-                    "parts": [{"text": msg.content}]
-                })
+        system = [text_of(m.content) for m in request.messages if m.role == "system"]
+        system_instruction = {"parts": [{"text": "\n\n".join(system)}]} if system else None
+        # A tool result names only the call id, and Gemini wants the function name
+        call_names = {
+            wire_id(call.id): call.function.name
+            for m in request.messages
+            for call in m.tool_calls or []
+        }
+        contents = [
+            {
+                "role": "user" if role == "user" else "model",
+                "parts": [part for message in group for part in _parts(message, call_names)],
+            }
+            for role, group in turns(request.messages)
+        ]
 
         payload = {
             "contents": contents,
@@ -107,6 +154,21 @@ class GoogleProvider(ProviderAdapter):
         if request.stop:
             payload["generationConfig"]["stopSequences"] = request.stop
 
+        if request.tools:
+            declarations = []
+            for tool in request.tools:
+                declaration = {"name": tool.function.name, "description": tool.function.description or ""}
+                if tool.function.parameters:
+                    declaration["parametersJsonSchema"] = tool.function.parameters
+                declarations.append(declaration)
+            payload["tools"] = [{"functionDeclarations": declarations}]
+            choice = request.tool_choice
+            if isinstance(choice, dict):
+                calling = {"mode": "ANY", "allowedFunctionNames": [choice_name(choice)]}
+            else:
+                calling = {"mode": {"required": "ANY", "none": "NONE"}.get(choice, "AUTO")}
+            payload["toolConfig"] = {"functionCallingConfig": calling}
+
         return payload
 
     def transform_response(self, response: dict, model: str) -> ChatResponse:
@@ -121,9 +183,16 @@ class GoogleProvider(ProviderAdapter):
         candidate = candidates[0]
         content = candidate.get("content", {})
         parts = content.get("parts", [])
-        text = "".join([p.get("text", "") for p in parts])
+        text = "".join([p.get("text", "") for p in parts if not p.get("thought")])
+        tool_calls = [
+            ToolCall(id=call_id, function=FunctionCall(name=name, arguments=arguments))
+            for call_id, name, arguments in _tool_calls(parts)
+        ]
 
         finish_reason = FINISH_REASONS.get(candidate.get("finishReason", "STOP"), "stop")
+
+        if tool_calls:
+            finish_reason = "tool_calls"
 
         usage_data = response.get("usageMetadata", {})
 
@@ -135,7 +204,11 @@ class GoogleProvider(ProviderAdapter):
             choices=[
                 Choice(
                     index=0,
-                    message=Message(role="assistant", content=text),
+                    message=Message(
+                        role="assistant",
+                        content=text or (None if tool_calls else ""),
+                        tool_calls=tool_calls or None,
+                    ),
                     finish_reason=finish_reason,
                 )
             ],
@@ -218,6 +291,7 @@ class GoogleProvider(ProviderAdapter):
         chunks = ChunkBuilder(request.model)
         usage = {}
         finish_reason = None
+        calls = 0
 
         try:
             async with self._client.stream("POST", url, json=payload) as resp:
@@ -238,9 +312,12 @@ class GoogleProvider(ProviderAdapter):
                         text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
                         if text:
                             yield chunks.text(text)
+                        for call_id, name, arguments in _tool_calls(parts):
+                            yield chunks.tool_call(calls, call_id, name, arguments)
+                            calls += 1
                         finish_reason = candidate.get("finishReason") or finish_reason
             if finish_reason:
-                yield chunks.finish(FINISH_REASONS.get(finish_reason, "stop"))
+                yield chunks.finish("tool_calls" if calls else FINISH_REASONS.get(finish_reason, "stop"))
 
             completion_tokens = None
             if "candidatesTokenCount" in usage or "thoughtsTokenCount" in usage:

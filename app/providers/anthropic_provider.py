@@ -3,6 +3,7 @@ Anthropic provider adapter.
 Supports Requirement 3.2 (Claude Sonnet 4.5, Claude Haiku 4.5).
 """
 
+import json
 import time
 import uuid
 from typing import AsyncIterator, List
@@ -21,7 +22,12 @@ from app.providers.base import (
 from app.providers.circuit_breaker import CircuitBreaker
 from app.providers.retry import retry_with_backoff
 from app.providers.streaming import ChunkBuilder, iter_sse_data
+from app.providers.content import (
+    arguments_of, choice_name, parse_data_url, text_of, turns, wire_id,
+)
 from app.schemas.chat import (
+    FunctionCall,
+    ToolCall,
     ChatRequest,
     ChatResponse,
     Choice,
@@ -40,7 +46,34 @@ FINISH_REASONS = {
     "max_tokens": "length",
     "stop_sequence": "stop",
     "refusal": "content_filter",
+    "tool_use": "tool_calls",
 }
+
+
+def _blocks(message) -> list:
+    """One gateway message as Anthropic content blocks."""
+    if message.role == "tool":
+        return [{"type": "tool_result", "tool_use_id": wire_id(message.tool_call_id), "content": message.content}]
+    if isinstance(message.content, str):
+        blocks = [{"type": "text", "text": message.content}] if message.content else []
+    else:
+        blocks = []
+        for part in message.content or []:
+            if part.type == "text":
+                blocks.append({"type": "text", "text": part.text})
+            else:
+                media_type, data = parse_data_url(part.image_url.url)
+                blocks.append({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}})
+    for call in message.tool_calls or []:
+        blocks.append({"type": "tool_use", "id": wire_id(call.id), "name": call.function.name,
+                       "input": arguments_of(call)})
+    return blocks
+
+
+def _tool_choice(choice):
+    if isinstance(choice, dict):
+        return {"type": "tool", "name": choice_name(choice)}
+    return {"type": {"required": "any"}.get(choice, choice)}
 
 
 class AnthropicProvider(ProviderAdapter):
@@ -85,13 +118,15 @@ class AnthropicProvider(ProviderAdapter):
         - Messages must alternate user/assistant (no system role in messages)
         - 'max_tokens' is required in Anthropic (default to 16000)
         """
-        system_messages = []
+        system_messages = [text_of(m.content) for m in request.messages if m.role == "system"]
         user_messages = []
-        for msg in request.messages:
-            if msg.role == "system":
-                system_messages.append(msg.content)
+        for role, group in turns(request.messages):
+            if len(group) == 1 and group[0].role != "tool" and isinstance(group[0].content, str) \
+                    and not group[0].tool_calls:
+                content = group[0].content
             else:
-                user_messages.append({"role": msg.role, "content": msg.content})
+                content = [block for message in group for block in _blocks(message)]
+            user_messages.append({"role": role, "content": content})
 
         payload = {
             "model": request.model,
@@ -108,6 +143,17 @@ class AnthropicProvider(ProviderAdapter):
             payload["stop_sequences"] = request.stop
         if request.stream:
             payload["stream"] = True
+        if request.tools:
+            payload["tools"] = [
+                {
+                    "name": tool.function.name,
+                    "description": tool.function.description or "",
+                    "input_schema": tool.function.parameters or {"type": "object", "properties": {}},
+                }
+                for tool in request.tools
+            ]
+            if request.tool_choice:
+                payload["tool_choice"] = _tool_choice(request.tool_choice)
 
         return payload
 
@@ -119,6 +165,12 @@ class AnthropicProvider(ProviderAdapter):
         for block in content_blocks:
             if block.get("type") == "text":
                 text += block.get("text", "")
+
+        tool_calls = [
+            ToolCall(id=b["id"], function=FunctionCall(name=b["name"], arguments=json.dumps(b.get("input", {}))))
+            for b in content_blocks
+            if b.get("type") == "tool_use"
+        ]
 
         # Map Anthropic stop_reason to OpenAI finish_reason
         stop_reason = response.get("stop_reason", "end_turn")
@@ -135,7 +187,11 @@ class AnthropicProvider(ProviderAdapter):
             choices=[
                 Choice(
                     index=0,
-                    message=Message(role="assistant", content=text),
+                    message=Message(
+                        role="assistant",
+                        content=text or (None if tool_calls else ""),
+                        tool_calls=tool_calls or None,
+                    ),
                     finish_reason=finish_reason,
                 )
             ],
@@ -216,6 +272,7 @@ class AnthropicProvider(ProviderAdapter):
         prompt_tokens = None
         completion_tokens = None
         stop_reason = None
+        calls = 0
 
         try:
             async with self._client.stream("POST", "/messages", json=payload) as resp:
@@ -236,9 +293,15 @@ class AnthropicProvider(ProviderAdapter):
                             )
                         )
                         yield chunks.role()
+                    elif kind == "content_block_start" and event["content_block"].get("type") == "tool_use":
+                        block = event["content_block"]
+                        yield chunks.tool_call(calls, block["id"], block["name"])
+                        calls += 1
                     elif kind == "content_block_delta":
                         if event["delta"].get("type") == "text_delta":
                             yield chunks.text(event["delta"]["text"])
+                        elif event["delta"].get("type") == "input_json_delta":
+                            yield chunks.tool_call(calls - 1, arguments=event["delta"]["partial_json"])
                     elif kind == "message_delta":
                         # output_tokens here is the running total, not an increment
                         completion_tokens = event.get("usage", {}).get("output_tokens")

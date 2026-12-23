@@ -29,7 +29,12 @@ from app.providers.base import (
 from app.providers.circuit_breaker import CircuitBreaker
 from app.providers.retry import retry_with_backoff
 from app.providers.streaming import ChunkBuilder
+from app.providers.content import (
+    arguments_of, choice_name, parse_data_url, text_of, turns, wire_id,
+)
 from app.schemas.chat import (
+    FunctionCall,
+    ToolCall,
     ChatRequest,
     ChatResponse,
     Choice,
@@ -52,7 +57,47 @@ FINISH_REASONS = {
     "max_tokens": "length",
     "stop_sequence": "stop",
     "content_filtered": "content_filter",
+    "tool_use": "tool_calls",
 }
+
+
+def _blocks(message) -> list:
+    """One gateway message as Converse content blocks."""
+    if message.role == "tool":
+        return [{"toolResult": {"toolUseId": wire_id(message.tool_call_id), "content": [{"text": message.content}]}}]
+    if isinstance(message.content, str):
+        blocks = [{"text": message.content}] if message.content else []
+    else:
+        blocks = []
+        for part in message.content or []:
+            if part.type == "text":
+                blocks.append({"text": part.text})
+            else:
+                media_type, data = parse_data_url(part.image_url.url)
+                blocks.append({"image": {"format": media_type.split("/")[1], "source": {"bytes": data}}})
+    for call in message.tool_calls or []:
+        blocks.append({"toolUse": {"toolUseId": wire_id(call.id), "name": call.function.name,
+                                   "input": arguments_of(call)}})
+    return blocks
+
+
+def _tool_config(request) -> dict:
+    tools = []
+    for tool in request.tools:
+        spec = {
+            "name": tool.function.name,
+            "inputSchema": {"json": tool.function.parameters or {"type": "object", "properties": {}}},
+        }
+        if tool.function.description:
+            spec["description"] = tool.function.description
+        tools.append({"toolSpec": spec})
+    config = {"tools": tools}
+    choice = request.tool_choice
+    if isinstance(choice, dict):
+        config["toolChoice"] = {"tool": {"name": choice_name(choice)}}
+    elif choice in ("auto", "required"):
+        config["toolChoice"] = {"any" if choice == "required" else "auto": {}}
+    return config
 
 
 class BedrockProvider(ProviderAdapter):
@@ -145,19 +190,11 @@ class BedrockProvider(ProviderAdapter):
         - system: list of system content blocks
         - messages: list of {role, content} with content as list of blocks
         """
-        system_blocks = []
-        messages = []
-
-        for msg in request.messages:
-            if msg.role == "system":
-                system_blocks.append({"text": msg.content})
-            else:
-                messages.append(
-                    {
-                        "role": msg.role,
-                        "content": [{"text": msg.content}],
-                    }
-                )
+        system_blocks = [{"text": text_of(m.content)} for m in request.messages if m.role == "system"]
+        messages = [
+            {"role": role, "content": [block for message in group for block in _blocks(message)]}
+            for role, group in turns(request.messages)
+        ]
 
         payload = {
             "messages": messages,
@@ -166,6 +203,10 @@ class BedrockProvider(ProviderAdapter):
 
         if system_blocks:
             payload["system"] = system_blocks
+
+        has_calls = any(m.tool_calls for m in request.messages)
+        if request.tools and (request.tool_choice != "none" or has_calls):
+            payload["toolConfig"] = _tool_config(request)
 
         config = payload["inferenceConfig"]
         # temperature and topP are not sent: current Claude models reject them
@@ -187,6 +228,15 @@ class BedrockProvider(ProviderAdapter):
             if "text" in block:
                 text += block["text"]
 
+        tool_calls = [
+            ToolCall(
+                id=b["toolUse"]["toolUseId"],
+                function=FunctionCall(name=b["toolUse"]["name"], arguments=json.dumps(b["toolUse"].get("input", {}))),
+            )
+            for b in content_blocks
+            if "toolUse" in b
+        ]
+
         # Map Bedrock stop reason
         stop_reason = response.get("stopReason", "end_turn")
         finish_reason = FINISH_REASONS.get(stop_reason, "stop")
@@ -202,7 +252,11 @@ class BedrockProvider(ProviderAdapter):
             choices=[
                 Choice(
                     index=0,
-                    message=Message(role="assistant", content=text),
+                    message=Message(
+                        role="assistant",
+                        content=text or (None if tool_calls else ""),
+                        tool_calls=tool_calls or None,
+                    ),
                     finish_reason=finish_reason,
                 )
             ],
@@ -284,6 +338,7 @@ class BedrockProvider(ProviderAdapter):
         body, headers = await self._sign(url, self.transform_request(request))
         chunks = ChunkBuilder(request.model)
         usage = {}
+        calls = 0
 
         try:
             async with self._client.stream("POST", url, content=body, headers=headers) as resp:
@@ -305,8 +360,14 @@ class BedrockProvider(ProviderAdapter):
                         kind = message.headers.get(":event-type")
                         if kind == "messageStart":
                             yield chunks.role()
+                        elif kind == "contentBlockStart" and "toolUse" in event.get("start", {}):
+                            call = event["start"]["toolUse"]
+                            yield chunks.tool_call(calls, call["toolUseId"], call["name"])
+                            calls += 1
                         elif kind == "contentBlockDelta" and "text" in event.get("delta", {}):
                             yield chunks.text(event["delta"]["text"])
+                        elif kind == "contentBlockDelta" and "toolUse" in event.get("delta", {}):
+                            yield chunks.tool_call(calls - 1, arguments=event["delta"]["toolUse"].get("input", ""))
                         elif kind == "messageStop":
                             yield chunks.finish(FINISH_REASONS.get(event.get("stopReason"), "stop"))
                         elif kind == "metadata":

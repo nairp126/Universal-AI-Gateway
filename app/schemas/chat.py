@@ -3,20 +3,90 @@ Pydantic schemas for chat request/response following OpenAI-compatible format.
 Supports Requirements 1.1 (unified endpoint), 1.3 (standardized format), 1.5 (OpenAI schema).
 """
 
+import json
 from decimal import Decimal
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.providers.content import images_of, parse_data_url
 
 
 # --- Request Schemas ---
 
 
+class TextPart(BaseModel):
+    type: Literal["text"]
+    text: str
+
+
+class ImageURL(BaseModel):
+    url: str
+    detail: Optional[Literal["auto", "low", "high"]] = None
+
+    @field_validator("url")
+    @classmethod
+    def inline_only(cls, value):
+        parse_data_url(value)
+        return value
+
+
+class ImagePart(BaseModel):
+    type: Literal["image_url"]
+    image_url: ImageURL
+
+
+class FunctionCall(BaseModel):
+    name: str
+    arguments: str = "{}"
+
+    @field_validator("arguments")
+    @classmethod
+    def json_object(cls, value):
+        try:
+            if value and not isinstance(json.loads(value), dict):
+                raise ValueError
+        except ValueError:
+            raise ValueError("arguments must be a JSON object") from None
+        return value
+
+
+class ToolCall(BaseModel):
+    id: str
+    type: Literal["function"] = "function"
+    function: FunctionCall
+
+
+class FunctionDefinition(BaseModel):
+    name: str = Field(..., pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    description: Optional[str] = None
+    parameters: Optional[Dict[str, Any]] = None
+
+
+class Tool(BaseModel):
+    type: Literal["function"] = "function"
+    function: FunctionDefinition
+
+
 class Message(BaseModel):
     """A single message in the conversation."""
     role: str = Field(..., description="Role: system, user, assistant, or tool")
-    content: str = Field(..., description="Message content")
+    content: Union[str, List[Union[TextPart, ImagePart]], None] = Field(
+        None, description="Text, or a list of text and image parts"
+    )
     name: Optional[str] = Field(None, description="Optional name for the participant")
+    tool_calls: Optional[List[ToolCall]] = None
+    tool_call_id: Optional[str] = None
+
+    @model_validator(mode="after")
+    def check_shape(self):
+        if self.content is None and not (self.role == "assistant" and self.tool_calls):
+            raise ValueError("content is required")
+        if self.role == "tool" and not (self.tool_call_id and isinstance(self.content, str)):
+            raise ValueError("a tool message needs a tool_call_id and text content")
+        if images_of(self.content) and self.role != "user":
+            raise ValueError("only user messages can contain images")
+        return self
 
 
 class ChatRequest(BaseModel):
@@ -36,6 +106,17 @@ class ChatRequest(BaseModel):
     routing_tags: Optional[Dict[str, Any]] = Field(None, description="Custom routing tags")
     ensemble_strategy: Optional[str] = Field(None, description="Strategy for model ensembling: 'fastest', 'longest'")
     ensemble_models: Optional[List[str]] = Field(None, max_length=5)
+    tools: Optional[List[Tool]] = Field(None, max_length=128)
+    tool_choice: Union[Literal["none", "auto", "required"], Dict[str, Any], None] = None
+
+    @field_validator("tool_choice")
+    @classmethod
+    def named_choice(cls, value):
+        if isinstance(value, dict):
+            function = value.get("function")
+            if value.get("type") != "function" or not isinstance(function, dict) or not function.get("name"):
+                raise ValueError('tool_choice must be {"type": "function", "function": {"name": ...}}')
+        return value
 
 
 # --- Response Schemas ---

@@ -161,7 +161,12 @@ async def chat_completions(
     # 3. PII Redaction
     if settings.logging.log_pii_redaction:
         for message in chat_request.messages:
-            message.content = redact_pii(message.content)
+            if isinstance(message.content, str):
+                message.content = redact_pii(message.content)
+                continue
+            for part in message.content or []:
+                if part.type == "text":
+                    part.text = redact_pii(part.text)
 
     # Every call has an output cap, which also bounds what it can cost
     if chat_request.max_tokens is None:
@@ -443,8 +448,12 @@ async def _handle_streaming(
                                 reported_usage = data["usage"]
                                 if not data.get("choices"):
                                     continue  # for cost tracking, not for the client
-                            if data.get("choices") and data["choices"][0].get("delta", {}).get("content"):
-                                content_parts.append(data["choices"][0]["delta"]["content"])
+                            delta = data["choices"][0].get("delta", {}) if data.get("choices") else {}
+                            if delta.get("content"):
+                                content_parts.append(delta["content"])
+                            for call in delta.get("tool_calls") or []:
+                                function = call.get("function", {})
+                                content_parts.append((function.get("name") or "") + (function.get("arguments") or ""))
                         except Exception:
                             pass
                     started = True
