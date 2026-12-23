@@ -1,6 +1,6 @@
 # 🛡️ Security Model
 
-The Universal LLM Gateway is built with a "Security-First" architecture to protect both the gateway infrastructure and the sensitive data passing through it.
+What the gateway does to protect itself and the data passing through it. It has **not** had an independent security review.
 
 ---
 
@@ -8,7 +8,7 @@ The Universal LLM Gateway is built with a "Security-First" architecture to prote
 
 - **API Key Hashing**: Keys are stored using **Argon2id** — the winner of the Password Hashing Competition. Even if the database is breached, raw keys cannot be recovered.
 - **Constant-Time Verification**: All key comparisons use `secrets.compare_digest()` to prevent side-channel timing attacks.
-- **Multi-Tenant Isolation**: Every request is scoped to a `tenant_id`. Budgets, rate limits, and logs are strictly isolated per tenant.
+- **Multi-Tenant Isolation**: Every request is scoped to a `tenant_id`. Budgets, rate limits, logs and cached responses are kept per tenant.
 
 ## 2. Public vs. Protected Paths
 
@@ -35,16 +35,12 @@ Handled by `PromptSafetyScrubber` before the request reaches the routing engine.
 
 Controlled by `settings.logging.log_pii_redaction`. When enabled:
 
-- Emails, SSNs, credit card numbers, and phone numbers in `message.content` are masked before logging.
-- Redaction uses a multi-step regex pipeline — **content is not modified** for the provider call, only for storage.
+- Emails, SSNs, credit card numbers, and phone numbers in message text are replaced using regular expressions.
+- This happens **before the provider call**, so the model sees the redacted text. Images and tool call arguments are not scanned.
 
 ## 4. Financial Budget Enforcement
 
-Enforced by `BudgetManager` (Redis-backed) before the provider call:
-
-- **80% Threshold**: Fires a `BUDGET_WARNING` webhook notification — request is still allowed.
-- **100% Threshold**: Fires a `BUDGET_EXCEEDED` webhook notification and raises `BudgetExceededError`, returning `402 Payment Required`.
-- **Atomic Tracking**: Uses Redis `INCRBYFLOAT` for race-condition-free cost accumulation.
+The worst-case cost is reserved atomically in Redis before the provider call, then corrected. Limits apply per API key per day and per tenant per month. A request that would pass one gets `402 Payment Required`, and if Redis is unreachable it is refused.
 
 ## 5. Resilience & Defense-in-Depth
 

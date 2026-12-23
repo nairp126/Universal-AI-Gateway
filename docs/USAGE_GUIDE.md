@@ -114,7 +114,7 @@ Every response includes useful metadata in headers:
 | `X-Provider` | Which provider served the request |
 | `X-Cache-Status` | `HIT`, `MISS`, or `BYPASS` |
 | `X-Response-Time-Ms` | Gateway latency in ms |
-| `X-Tenant-Budget-Remaining` | Remaining daily USD budget |
+| `X-Tenant-Budget-Remaining` | Budget left (non-streaming only) |
 
 ---
 
@@ -168,6 +168,6 @@ python scripts/cli.py stats    # Live stats from database (requests, cost, laten
 
 Budget state is tracked atomically in Redis. You can check remaining budget via:
 
-1. **Response header** — `X-Tenant-Budget-Remaining` is included in every API response.
+1. **Response header** — `X-Tenant-Budget-Remaining` is included in non-streaming responses.
 2. **CLI stats** — `python scripts/cli.py stats` shows total cost.
 3. **Webhook alerts** — Set `WEBHOOK_URL` in `.env` to receive `BUDGET_WARNING` (80%) and `BUDGET_EXCEEDED` (100%) events automatically.

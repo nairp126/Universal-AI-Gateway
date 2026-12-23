@@ -1,6 +1,6 @@
-# 🚀 Enterprise Features
+# 🚀 Features
 
-The Universal LLM Gateway provides a suite of advanced features designed to optimize cost, latency, and security for large-scale AI deployments.
+How the gateway's main features work. See the [README](../README.md) for what has and has not been tested.
 
 ---
 
@@ -9,17 +9,17 @@ The Universal LLM Gateway provides a suite of advanced features designed to opti
 Unlike exact-match caching, semantic caching identifies prompts that are conceptually similar, even if they aren't identical.
 
 - **Vectorization**: Converts prompts into high-dimensional vectors using an embedding model.
-- **Search**: Leverages **RediSearch** (KNN similarity, HNSW index) for sub-50ms retrieval.
+- **Search**: Leverages **RediSearch** (KNN similarity, HNSW index). Skipped for requests with images or tools.
 - **Threshold**: Configurable cosine similarity threshold (defaults to 0.95).
 - **Bypass**: Clients can send `X-Cache-Bypass: true` to force a cache miss.
 - **Status**: Response includes `X-Cache-Status: HIT | MISS | BYPASS`.
-- **Efficiency**: Reduces redundant LLM calls by up to 80% for repetitive workloads.
+- **Scope**: Entries are never shared between tenants.
 
 ---
 
 ## 🏁 Model Ensembling (Racing)
 
-Achieve the lowest possible latency and highest availability by racing multiple models concurrently.
+Send one request to up to five models at once. You pay for all of them.
 
 **Trigger**: Include in request body:
 ```json
@@ -29,22 +29,20 @@ Achieve the lowest possible latency and highest availability by racing multiple 
 }
 ```
 
-- **Fastest Wins**: The gateway dispatches the request to all listed models concurrently using `asyncio.as_completed`. The first successful response wins; all others are cancelled.
+- **Fastest Wins**: The gateway dispatches the request to all listed models concurrently using `asyncio.as_completed`. The first successful response is returned. The others finish in the background, and every call is billed.
 - **Fallback Safety**: If one provider is on an open circuit or fails, the other fulfills the request.
 
 ---
 
 ## 💰 Financial Guardrails & Budgeting
 
-Manage AI spend with precision using the `BudgetManager` (Redis-backed).
+Enforced by `BudgetManager` (Redis-backed).
 
-- **Atomic Tracking**: Uses Redis `INCRBYFLOAT` for race-condition-free cost accumulation per tenant.
-- **Daily Caps**: Configurable per-API-key via `--budget` option in the CLI.
-- **Two-Stage Alerting**:
-  - **80% Threshold** → Fires `BUDGET_WARNING` webhook via `Notifier`. Request is still allowed.
-  - **100% Threshold** → Fires `BUDGET_EXCEEDED` webhook and returns `402 Payment Required`.
-- **Admin Suite**: Manage tenant budgets via `scripts/cli.py` (e.g. `keys create --budget 10.0`).
-- **Visibility**: Every successful response includes `X-Tenant-Budget-Remaining` header.
+- **Reserve, then settle**: the worst-case cost is reserved atomically before a provider is called, then corrected to the real cost.
+- **Two limits**: per API key per UTC day (`--cost-limit`), and per tenant per UTC month (default $100, set with `PUT /admin/tenants/{id}/budget`).
+- **Alerts**: `BUDGET_WARNING` at 80%, and `BUDGET_EXCEEDED` with `402 Payment Required` when a request would pass a limit.
+- **Redis down**: requests are refused with 503.
+- **Visibility**: non-streaming responses include `X-Tenant-Budget-Remaining`.
 
 ---
 

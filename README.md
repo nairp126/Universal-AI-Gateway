@@ -1,127 +1,107 @@
-<div align="center">
+# Universal LLM Gateway
 
-# 🌌 Universal LLM Gateway
+One OpenAI-compatible API in front of OpenAI, Anthropic, Google Gemini and AWS Bedrock, with per-key and per-tenant spending limits. For a small team or student club that wants to share provider accounts without sharing the provider keys or overspending.
 
-**A production-grade, enterprise-ready unified API for multiple LLM providers.**
+## Status
 
-[![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
-[![Redis](https://img.shields.io/badge/redis-%23DD0031.svg?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
-[![Postgres](https://img.shields.io/badge/postgres-%23316192.svg?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/docker-%230db7ed.svg?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
-[![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-005571?style=for-the-badge&logo=opentelemetry)](https://opentelemetry.io/)
+**Early. Not production ready.**
 
----
+- It has **never been run against a real provider**. Providers are exercised against stubs, so expect problems on first live use.
+- It has not had an independent security review.
+- The Kubernetes manifests and Helm chart have been linted and rendered, not deployed to a cluster.
+- Model names and prices are fixed in code. Check them against your providers' price lists, Bedrock's especially.
 
-### *Seamlessly bridge the gap between your apps and OpenAI, Anthropic, Google Gemini & AWS Bedrock.*
+## What it does
 
-[**Explore Technical Docs**](docs/README.md) • [**Usage Guide**](docs/USAGE_GUIDE.md) • [**API Reference**](docs/API_REFERENCE.md)
+- Chat completions with streaming, tool calling and inline images, translated for each provider
+- API keys for your users, with a daily spending limit per key and a monthly limit per tenant
+- Limits on requests per minute, and on which models a key may use
+- Fallback to another provider when one is down, including for streams that have not started
+- Exact-match and optional semantic caching, kept separate per tenant
+- Request log in PostgreSQL, Prometheus metrics, OpenTelemetry tracing
 
-</div>
+## Quick start
 
----
-
-## ✨ Key Features
-
-- 🛠️ **Unified API Interface**: Single OpenAI-compatible endpoint for all your LLM needs.
-- 🚀 **Model Ensembling**: Concurrent model execution ("Racing") to guarantee speed and reliability.
-- 🧠 **Semantic Caching**: Intelligent vector similarity search powered by RediSearch.
-- 🛡️ **Prompt Safety Shield**: Real-time protection against malicious prompt injections.
-- 💰 **Financial Budgeting**: Tenant-level daily USD spend limits and live cost tracking.
-- 🚥 **Distributed Resilience**: Circuit breaker patterns to isolate vendor outages.
-- 📊 **Observability Core**: Built-in OpenTelemetry tracing, Prometheus metrics, and structured JSON logs.
-- 🔑 **Enterprise Security**: Argon2id key hashing, constant-time authentication, and PII redaction.
-- 🎛️ **Admin Suite**: Interactive CLI and REST Admin API for tenant/key lifecycle and real-time statistics.
-
----
-
-## 🛠️ Quick Start
-
-### 1. Prerequisites
-
-Ensure you have **Docker** and **Docker Compose** installed.
-
-### 2. Launching the Stack
-
-The gateway comes pre-configured with a full observability and database stack.
+You need Docker with Compose. This starts in **mock mode**: replies are canned and no provider is called, so it costs nothing.
 
 ```bash
-# Clone and enter the project
-git clone <repository-url>
+git clone https://github.com/nairp126/Universal-AI-Gateway.git
 cd Universal-AI-Gateway
-
-# Start everything
-docker-compose up -d
+docker compose up -d --build
 ```
 
-### 3. Verification
-
-Check if the gateway is running:
+Create a tenant and a key. The first command prints the tenant ID that the second one needs.
 
 ```bash
-curl http://localhost:8000/health
+docker compose exec gateway python -m app.cli tenants create -n demo
+docker compose exec gateway python -m app.cli keys create -t <tenant-id> -n first-key --cost-limit 1
 ```
 
----
+Call it with the key that was printed:
 
-## 🏗️ Architecture at a Glance
-
-The gateway follows a **Domain-Driven Design (DDD)** approach, optimized for high throughput and low latency.
-
-```mermaid
-graph LR
-    User[Client App] --> GW[Universal Gateway]
-    subgraph "Enterprise Shield"
-        GW --> Auth[Auth & Security]
-        Auth --> Guard[Guardrails & Safety]
-    end
-    subgraph "Intelligence Layer"
-        Guard --> Cache[Semantic & Exact Cache]
-        Cache --> Router[Routing & Ensembling]
-    end
-    Router --> OAI[OpenAI]
-    Router --> ANT[Anthropic]
-    Router --> GEM[Google Gemini]
-    Router --> AWS[AWS Bedrock]
+```bash
+curl http://localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer <api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
----
+### Using real providers
 
-## 📚 Documentation Portal
+Create a `.env` file next to `docker-compose.yml`, then run `docker compose up -d` again. Set keys only for the providers you use.
 
-We maintain an exhaustive documentation suite covering every aspect of the project:
+```bash
+MOCK_LLM=false
+OPENAI_API_KEY=...
+ANTHROPIC_API_KEY=...
+GOOGLE_API_KEY=...
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+ADMIN_API_KEY=<a long random string>
+```
 
-- 🏗️ **[Architectural Deep-Dive](docs/ARCHITECTURAL_OVERVIEW.md)**: Request lifecycles and sequence diagrams.
-- 📂 **[Codebase Map](docs/CODEBASE_MAP.md)**: Detailed technical summaries for every file and folder.
-- 🚀 **[Enterprise Feature Guide](docs/ENTERPRISE_FEATURES.md)**: How Semantic Caching and Ensembling work.
-- 🛡️ **[Security Model](docs/SECURITY_MODEL.md)**: Threat mitigation and encryption standards.
-- 🛠️ **[Development](docs/DEVELOPMENT_GUIDE.md) & [Deployment](docs/DEPLOYMENT_GUIDE.md)**: Guides for engineers and devops professionals.
+`ADMIN_API_KEY` turns on the admin API under `/admin`; send it as `X-Admin-Token`.
 
----
+## Models
 
-## 🚥 Monitoring & Observability
+| Provider | Models |
+| :--- | :--- |
+| OpenAI | `gpt-6.2-astra`, `gpt-6.2-sol` (default), `gpt-6-luna` |
+| Anthropic | `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5` |
+| Google | `gemini-3.8-flash`, `gemini-3.5-flash-lite` |
+| AWS Bedrock | `bedrock/claude-sonnet-5-6`, `bedrock/claude-haiku-5-5` |
 
-- **API Documentation**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **Distributed Tracing (Jaeger)**: [http://localhost:16686](http://localhost:16686)
-- **Metrics (Prometheus)**: [http://localhost:8000/metrics](http://localhost:8000/metrics)
+`auto` means the default model. Any other name is an error.
 
----
+## Spending limits
 
-## 🏢 Enterprise Support
+- The most a request could cost is reserved **before** any provider is called, then corrected to the real cost, so parallel requests cannot pass a limit.
+- Without `max_tokens`, a request is capped at 16000 output tokens and reserves that much. Send a smaller value to fit under a small limit.
+- Key limits reset each day (UTC), tenant limits each month. Tenants default to $100; change one with `PUT /admin/tenants/{id}/budget` and `{"monthly_cost_limit": 25}`.
+- If Redis is unreachable, requests are refused, not run unchecked.
+- Costs come from the token counts providers report and the prices in `app/services/cost_calculator.py`. Treat your provider's bill as the truth.
 
-The Universal LLM Gateway is designed for large-scale deployments requiring high-availability, cost-control, and centralized security.
+## Behaviour to know about
 
-- **Zero-Trust**: Every request is authenticated and authorized.
-- **Cost Efficiency**: Semantic caching can reduce provider bills by up to 80% for repetitive workloads.
-- **Compliance**: Structured logging and PII redaction ensure your data handling meets regulatory standards.
+- **PII redaction changes the request.** With `LOG_PII_REDACTION=true` (the default), emails, phone numbers, card numbers and SSNs are replaced before the model sees them.
+- The prompt-injection filter is a short list of phrases. It is easy to get around and can block harmless text.
+- `temperature` and `top_p` only reach Gemini. The other current models reject them.
+- Images must be base64 data URLs. The gateway does not download links.
+- `claude-opus-5-6` and `claude-sonnet-5-6` cannot be forced to call a tool.
+- A tool conversation started on another provider cannot fail over to Gemini.
+- `/health`, `/metrics` and `/docs` need no key. Do not expose them publicly.
 
----
+## Before putting it on a network
 
-<div align="center">
+Put it behind TLS, change the database and Redis passwords, and do not publish ports 5432 or 6379. Run `alembic upgrade head` before starting a new version.
 
-Developed with ❤️ for the AI community.
-**[Contributing](CONTRIBUTING.md)** • **[Code of Conduct](CODE_OF_CONDUCT.md)** • **[License](LICENSE)** • **[Report a Bug](.github/ISSUE_TEMPLATE/bug_report.md)** • **[Request a Feature](.github/ISSUE_TEMPLATE/feature_request.md)**
+## Load
 
-</div>
+One machine (4 CPUs, Docker Desktop, 4 workers, instant stub upstream) served 9,000 requests, 50 at a time, without errors at 20 to 32 requests per second, alongside the database and Redis. That measures the gateway's overhead on a laptop, not real-world capacity.
+
+## Documentation
+
+[Usage](docs/USAGE_GUIDE.md) · [API reference](docs/API_REFERENCE.md) · [Architecture](docs/ARCHITECTURAL_OVERVIEW.md) · [Security model](docs/SECURITY_MODEL.md) · [Development](docs/DEVELOPMENT_GUIDE.md) · [Deployment](docs/DEPLOYMENT_GUIDE.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 

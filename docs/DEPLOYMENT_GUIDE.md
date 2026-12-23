@@ -1,6 +1,6 @@
 # 🚢 Deployment Guide
 
-Guidelines for deploying the Universal LLM Gateway to production environments.
+Guidelines for deploying the gateway. The Kubernetes files have not been tried on a real cluster.
 
 ---
 
@@ -105,7 +105,7 @@ cp .env.example .env
 
 ### Helm Chart (Recommended)
 
-A production-ready Helm chart is in the `charts/` directory:
+A Helm chart is in the `charts/` directory. It runs migrations itself:
 
 ```bash
 # Install
@@ -132,6 +132,9 @@ helm install --dry-run universal-gateway ./charts/gateway
 ### Manifest-Based (Legacy)
 
 ```bash
+# apply the config and secrets first, then migrate, then the rest
+kubectl apply -f k8s/01-namespace.yaml -f k8s/02-configmap.yaml -f k8s/03-secret.yaml
+kubectl apply -f k8s/07-migration-job.yaml
 kubectl apply -f k8s/
 ```
 

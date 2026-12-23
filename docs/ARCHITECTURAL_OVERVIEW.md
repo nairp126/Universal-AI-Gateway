@@ -1,6 +1,6 @@
 # 🏗️ Architectural Overview
 
-The Universal LLM Gateway is designed for high-throughput, low-latency LLM orchestration with enterprise security and observability.
+The Universal LLM Gateway puts one API in front of several LLM providers, with access control, spending limits and logging.
 
 ---
 
@@ -9,7 +9,7 @@ The Universal LLM Gateway is designed for high-throughput, low-latency LLM orche
 The system is composed of five distinct layers processed in strict order per request:
 
 1. **Ingress Layer**: FastAPI routes — standardizing OpenAI-compatible requests. Entry point: `POST /v1/chat/completions`.
-2. **Guardrail Layer**: `AuthenticationMiddleware` (API key validation, rate limiting, correlation IDs) → `BudgetManager` (pre-flight 402 check) → `PromptSafetyScrubber` (403 on policy violation).
+2. **Guardrail Layer**: API key authentication and rate limits (dependencies) → model permission check → `PromptSafetyScrubber` (403 on policy violation) → cache lookup → `BudgetManager` (reserves the worst-case cost, or 402).
 3. **Intelligence Layer**: `CacheManager` (exact-match + RediSearch semantic) → `RoutingEngine` or `ModelEnsembler`.
 4. **Adapter Layer**: Provider-specific clients (OpenAI, Anthropic, Google Gemini, AWS Bedrock) with per-provider `CircuitBreaker`.
 5. **Observability Layer**: `RequestLogger` (PostgreSQL persistence), `metrics` (Prometheus), OpenTelemetry tracing (configurable via `ENABLE_TRACING`).
@@ -33,19 +33,19 @@ sequenceDiagram
 
     C->>MW: POST /v1/chat/completions (Bearer key)
     MW->>MW: Validate key (Argon2), attach correlation ID
-    MW->>BM: check_budget(tenant_id, daily_cost_limit)
-    BM-->>MW: 402 if exceeded, else continue
     MW->>PS: verify_safety(messages)
     PS-->>MW: 403 if policy_violation, else continue
     MW->>CM: Cache lookup (exact / semantic)
     alt Cache HIT
         CM-->>C: 200 OK (X-Cache-Status: HIT)
     else Cache MISS
+        CM->>BM: reserve(worst-case cost)
+        BM-->>CM: 402 if over a limit
         CM->>RE: route_request(chat_request)
         RE->>P: Dispatch to best provider
         P-->>RE: LLM Response
         RE->>CM: Store in cache
-        RE->>BM: add_cost(tenant_id, cost_usd)
+        RE->>BM: settle(reservation, real cost)
         RE->>RL: log_request_async (PostgreSQL)
         RE-->>C: 200 OK (with all X-* headers)
     end

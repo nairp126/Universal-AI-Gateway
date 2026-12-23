@@ -55,7 +55,7 @@ OpenAI-compatible chat completion endpoint.
 | `X-Provider` | Provider that served the request (e.g. `openai`, `anthropic`, `google`). |
 | `X-Cache-Status` | `HIT` \| `MISS` \| `BYPASS`. |
 | `X-Response-Time-Ms` | Gateway end-to-end latency in milliseconds. |
-| `X-Tenant-Budget-Remaining` | Remaining daily USD budget for the tenant (omitted if no budget configured). |
+| `X-Tenant-Budget-Remaining` | Budget left under the tighter of the daily key limit and monthly tenant limit (non-streaming only). |
 
 > [!NOTE]
 > `X-Request-ID` and `X-Correlation-ID` are also injected by the `AuthenticationMiddleware` on **every** response, including errors.
@@ -69,7 +69,7 @@ OpenAI-compatible chat completion endpoint.
 | Status | Code | Meaning |
 | :--- | :--- | :--- |
 | `401` | `invalid_api_key` | API key is missing, invalid, or has been revoked. |
-| `402` | `budget_exceeded` | Tenant has exceeded their configured daily USD spend limit. |
+| `402` | `budget_exceeded` | The request would pass the key's daily limit or the tenant's monthly limit. |
 | `403` | `policy_violation` | Prompt was flagged for injection attempt or unsafe content. |
 | `422` | `validation_error` | Request body failed Pydantic schema validation. |
 | `429` | `rate_limit_exceeded` | Too many requests for this API key (token-bucket enforced). |

@@ -7,9 +7,9 @@ Welcome to the Universal LLM Gateway documentation. This hub provides a deep div
 - **[Architectural Overview](ARCHITECTURAL_OVERVIEW.md)**: System design, request lifecycles, and Mermaid sequence diagrams.
 - **[Codebase Map](CODEBASE_MAP.md)**: Technical summaries for every file and folder in the repository.
 
-## 🚀 Enterprise Features
+## 🚀 Features
 
-- **[Enterprise Features Deep Dive](ENTERPRISE_FEATURES.md)**: Detailed algorithms for Semantic Caching, Model Racing, and Budgeting.
+- **[Features](ENTERPRISE_FEATURES.md)**: Detailed algorithms for Semantic Caching, Model Racing, and Budgeting.
 - **[API Reference](API_REFERENCE.md)**: Exhaustive specification for all endpoints, headers, and error codes.
 - **[Usage Guide](USAGE_GUIDE.md)**: Practical examples of how to consume the gateway.
 
