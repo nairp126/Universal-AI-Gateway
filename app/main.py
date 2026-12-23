@@ -5,8 +5,9 @@ Supports all requirements integration.
 Uses app/core/config.py (Pydantic Settings) as the single config source.
 """
 
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -61,9 +62,19 @@ def create_app() -> FastAPI:
         except Exception as exc:
             logger.warning("Database init skipped (not available): %s", exc)
 
+        cleanup = None
+        days = settings.logging.request_log_retention_days
+        if days:
+            from app.services.log_retention import run_log_cleanup
+            cleanup = asyncio.create_task(run_log_cleanup(days))
+
         yield
 
         logger.info("Shutting down %s", settings.app_name)
+        if cleanup:
+            cleanup.cancel()
+            with suppress(asyncio.CancelledError):
+                await cleanup
         # Close database connections (R2-1)
         try:
             from app.db.database import close_database

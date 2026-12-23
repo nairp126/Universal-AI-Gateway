@@ -75,6 +75,8 @@ affinity: {}
 # Application Configuration
 config:
   logLevel: INFO
+  # days to keep request log rows, 0 keeps them all
+  requestLogRetentionDays: 90
   enableCache: true
   mockLlm: false
   dbHost: "postgres"

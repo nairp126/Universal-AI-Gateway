@@ -7,6 +7,7 @@ data:
   ENVIRONMENT: "production"
   LOG_LEVEL: "INFO"
   LOG_FORMAT: "json"
+  REQUEST_LOG_RETENTION_DAYS: "90"
   PORT: "8000"
   DB_HOST: "postgres"
   DB_PORT: "5432"

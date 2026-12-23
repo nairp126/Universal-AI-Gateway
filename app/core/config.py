@@ -57,6 +57,8 @@ class LoggingSettings(BaseSettings):
     enable_request_logging: bool = Field(default=True, validation_alias="ENABLE_REQUEST_LOGGING")
     log_pii_redaction: bool = Field(default=True, validation_alias="LOG_PII_REDACTION")
     s3_log_bucket: Optional[str] = Field(default=None, validation_alias="S3_LOG_BUCKET")
+    # Older request log rows are deleted; 0 keeps them all
+    request_log_retention_days: int = Field(default=90, ge=0, validation_alias="REQUEST_LOG_RETENTION_DAYS")
     
     @field_validator("level")
     @classmethod

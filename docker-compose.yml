@@ -63,6 +63,7 @@ services:
       - DEBUG=false
       - LOG_LEVEL=INFO
       - LOG_FORMAT=json
+      - REQUEST_LOG_RETENTION_DAYS=${REQUEST_LOG_RETENTION_DAYS:-90}
       # true answers with canned replies and calls no provider
       - MOCK_LLM=${MOCK_LLM:-true}
       # needs OPENAI_API_KEY: prompts are sent to OpenAI to be embedded

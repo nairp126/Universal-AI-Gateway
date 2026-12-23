@@ -101,6 +101,10 @@ cp .env.example .env
 
 ---
 
+### Request log retention
+
+The gateway deletes request log rows older than `REQUEST_LOG_RETENTION_DAYS` (default 90) once an hour, starting about a minute after startup. Set it to `0` to keep every row, for example if you use them as billing records. Spending limits are tracked in Redis and are not affected. Deleted rows cannot be recovered, so set the value before upgrading if you need older history.
+
 ## ☸️ Kubernetes Deployment
 
 ### Helm Chart (Recommended)
