@@ -6,7 +6,6 @@ Supports Requirements 6.1, 6.2, 6.3, 6.4.
 
 import json
 import logging
-import time
 import uuid
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone

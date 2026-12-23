@@ -5,7 +5,6 @@ and 8.1 (standardized error format).
 """
 
 import time
-import uuid
 from typing import Set
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint

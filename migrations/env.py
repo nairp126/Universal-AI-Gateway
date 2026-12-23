@@ -15,7 +15,7 @@ from alembic import context
 # Import the app's Base and models so Alembic can detect them
 from app.db.database import Base
 from app.core.config import get_settings
-import app.db.models  # Ensure models are loaded
+import app.db.models  # noqa: F401  (registers the models for Alembic)
 
 # Alembic Config object — provides access to alembic.ini values
 config = context.config

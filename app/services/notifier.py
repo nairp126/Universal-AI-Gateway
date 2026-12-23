@@ -3,9 +3,7 @@ Webhook and notification service.
 Supports Requirement 12 (Alerting and Monitoring).
 """
 
-import json
 import uuid
-import asyncio
 from typing import Dict, Any, Optional
 from datetime import datetime, timezone
 from decimal import Decimal

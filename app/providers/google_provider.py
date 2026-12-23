@@ -5,8 +5,7 @@ Supports Requirement 21 (Google Gemini support).
 
 import time
 import uuid
-import json
-from typing import AsyncIterator, List, Dict, Any
+from typing import AsyncIterator, List
 
 import httpx
 
@@ -242,7 +241,7 @@ class GoogleProvider(ProviderAdapter):
         error_data = {}
         try:
             error_data = resp.json().get("error", {})
-        except:
+        except Exception:
             pass
 
         message = error_data.get("message", f"Gemini returned {resp.status_code}")

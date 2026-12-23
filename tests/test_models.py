@@ -3,10 +3,7 @@ Tests for database models — validates SQLAlchemy model metadata in-memory.
 No running database required; tests inspect the ORM model definitions directly.
 """
 
-import uuid
-from decimal import Decimal
 
-import pytest
 from sqlalchemy import inspect
 
 # Import Base (which triggers model registration via the models import in database.py)

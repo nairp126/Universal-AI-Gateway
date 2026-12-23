@@ -7,6 +7,7 @@ Supports Requirements 4.1–4.5.
 """
 
 import logging
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -17,13 +18,12 @@ from app.providers.base import (
     ProviderAdapter,
     ProviderError,
     get_provider_for_model,
-    MODEL_PROVIDER_MAP,
 )
 from app.providers.openai_provider import OpenAIProvider
 from app.providers.anthropic_provider import AnthropicProvider
 from app.providers.bedrock_provider import BedrockProvider
 from app.providers.google_provider import GoogleProvider
-from app.schemas.chat import ChatRequest, ChatResponse
+from app.schemas.chat import ChatRequest
 
 logger = logging.getLogger(__name__)
 
@@ -255,37 +255,37 @@ class RoutingEngine:
             decision = RoutingDecision(
                 request_id=request_id,
                 provider="mock",
+                original_model=request.model,
                 resolved_model=request.model,
                 success=True,
                 reason="mock_mode_streaming"
             )
             
             async def mock_generator():
-                yield b'data: {"id": "mock-stream", "choices": [{"delta": {"role": "assistant", "content": "[MOCK] "}, "index": 0}]}\n\n'
-                yield b'data: {"id": "mock-stream", "choices": [{"delta": {"content": "Streaming "}, "index": 0}]}\n\n'
-                yield b'data: {"id": "mock-stream", "choices": [{"delta": {"content": "Response"}, "index": 0}]}\n\n'
-                yield b'data: [DONE]\n\n'
+                yield 'data: {"id": "mock-stream", "choices": [{"delta": {"role": "assistant", "content": "[MOCK] "}, "index": 0}]}\n\n'
+                yield 'data: {"id": "mock-stream", "choices": [{"delta": {"content": "Streaming "}, "index": 0}]}\n\n'
+                yield 'data: {"id": "mock-stream", "choices": [{"delta": {"content": "Response"}, "index": 0}]}\n\n'
+                yield 'data: [DONE]\n\n'
                 
             self._record_decision(decision)
             return mock_generator(), decision
 
-        # 1. Determine base provider
-        provider_name = self.get_provider_for_model(request.model)
-        resolved_model = request.model
-        
-        # ... (Similar to route_request but for streaming)
+        resolved_model, provider_name, reason = self.resolve_provider(request.model)
         provider = self.get_provider(provider_name)
         if not provider:
-            raise ProviderError(f"No provider found for model {request.model}")
+            raise ProviderError(f"No provider found for model {request.model}", provider=provider_name)
             
         decision = RoutingDecision(
             request_id=request_id,
             provider=provider_name,
+            original_model=request.model or "",
             resolved_model=resolved_model,
+            reason=reason,
         )
         
         try:
-            stream = await provider.stream_chat_completion(request)
+            # stream_completion is an async generator, so it is not awaited.
+            stream = provider.stream_completion(request.model_copy(update={"model": resolved_model}))
             decision.success = True
             self._record_decision(decision)
             return stream, decision

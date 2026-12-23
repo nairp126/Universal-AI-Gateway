@@ -4,9 +4,7 @@ Tests schemas, circuit breaker, retry, and provider request/response transformat
 All tests run in-memory — no external API calls are made.
 """
 
-import asyncio
 import time
-import uuid
 from decimal import Decimal
 
 import pytest
@@ -20,12 +18,10 @@ from app.schemas.chat import (
     GatewayMetadata,
 )
 from app.providers.base import (
-    ProviderAdapter,
     ProviderError,
     ProviderTimeoutError,
     ProviderRateLimitError,
     ProviderAuthError,
-    MODEL_PROVIDER_MAP,
     get_provider_for_model,
 )
 from app.providers.circuit_breaker import CircuitBreaker, CircuitState

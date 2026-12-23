@@ -2,7 +2,7 @@ import pytest
 from httpx import AsyncClient, ASGITransport
 
 from app.main import app
-from app.services.prompt_safety import PromptSafetyScrubber, SecurityPolicyViolation
+from app.services.prompt_safety import PromptSafetyScrubber
 from app.api.dependencies import authenticate_api_key
 from fastapi import Request
 

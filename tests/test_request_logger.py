@@ -3,11 +3,9 @@ Tests for request logging system and PII redaction.
 Covers log entry structure, PII masking, and property tests.
 """
 
-import time
 import uuid
 from decimal import Decimal
 
-import pytest
 from hypothesis import given, settings as h_settings, HealthCheck, strategies as st
 
 from app.services.request_logger import (

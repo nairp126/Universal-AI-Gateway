@@ -6,7 +6,7 @@ Supports Requirements 2.2 (API key validation), 2.3 (401 errors).
 from typing import Optional
 import secrets
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 

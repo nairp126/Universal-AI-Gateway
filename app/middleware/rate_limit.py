@@ -4,13 +4,10 @@ Enforces per-key rate limits and returns standardised 429 responses.
 Supports Requirements 7.2, 7.3.
 """
 
-import json
-import time
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.core.logging import get_logger
 from app.core.logging import get_logger
 from app.services.rate_limiter import TokenBucketRateLimiter, RateLimitResult
 from app.services.budget_manager import BudgetManager, BudgetExceededError

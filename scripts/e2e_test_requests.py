@@ -1,6 +1,4 @@
 import requests
-import json
-import time
 
 GATEWAY_URL = "http://localhost:8000"
 API_KEY = "o2to9a1cTd2uYgpsmO3j-qFvsafj9XjpQ_yhTB2Kk_k"

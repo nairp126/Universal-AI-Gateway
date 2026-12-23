@@ -6,7 +6,6 @@ Covers tiktoken counting, cost math, and property tests.
 import time
 from decimal import Decimal
 
-import pytest
 from hypothesis import given, settings as h_settings, HealthCheck, strategies as st
 
 from app.schemas.chat import (
@@ -26,7 +25,6 @@ from app.services.cost_calculator import (
     get_model_pricing,
     get_all_pricing,
     PROVIDER_PRICING,
-    ONE_MILLION,
 )
 
 

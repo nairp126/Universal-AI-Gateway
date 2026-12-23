@@ -3,7 +3,6 @@ Unit tests for the Administrative CLI.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
-import pytest
 from typer.testing import CliRunner
 import uuid
 

@@ -3,10 +3,9 @@ AWS Bedrock provider adapter.
 Supports Requirement 3.3 (Claude via Bedrock, Llama 3).
 """
 
-import json
 import time
 import uuid
-from typing import AsyncIterator, List, Optional
+from typing import AsyncIterator, List
 
 import httpx
 

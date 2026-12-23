@@ -6,7 +6,6 @@ Tests the API key service (generation, hashing, verification) in-memory.
 import uuid
 from decimal import Decimal
 
-import pytest
 
 from app.services.api_key_service import APIKeyService, get_api_key_service
 from app.api.dependencies import _extract_raw_key

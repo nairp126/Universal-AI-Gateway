@@ -7,7 +7,7 @@ from typing import Optional, Any
 import json
 import logging
 from redis.asyncio import Redis, ConnectionPool
-from redis.exceptions import RedisError, ConnectionError
+from redis.exceptions import RedisError
 
 from app.core.config import get_settings
 

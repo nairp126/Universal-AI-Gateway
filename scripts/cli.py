@@ -5,13 +5,11 @@ Provides interactive management for API keys, tenants, and system health.
 
 import asyncio
 import sys
-from datetime import datetime
 from typing import Optional
 
 import typer
 from rich.console import Console
 from rich.table import Table
-from rich.live import Live
 from rich.panel import Panel
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -187,7 +185,7 @@ def rotate_key(
             service = get_api_key_service()
             raw_key, new_key = await service.rotate_key(db=session, key_id=key_obj.id)
 
-            console.print(f"[green]Key rotated successfully.[/green]")
+            console.print("[green]Key rotated successfully.[/green]")
             console.print(f"New Prefix: [yellow]{new_key.key_prefix}[/yellow]")
             console.print(
                 f"New Raw Key: [bold white on blue] {raw_key} [/bold white on blue]"
@@ -344,7 +342,7 @@ def setup():
 
     raw_key, prefix = asyncio.run(_run_key())
     
-    console.print(f"\n[bold green]Setup Complete![/bold green]")
+    console.print("\n[bold green]Setup Complete![/bold green]")
     console.print(f"Key Prefix: [yellow]{prefix}[/yellow]")
     console.print(f"Your Secret Key: [bold white on blue] {raw_key} [/bold white on blue]")
     console.print("[bold red]SAVE THIS KEY! It will not be shown again.[/bold red]")

@@ -5,13 +5,12 @@ Supports Requirements 1.1, 1.3, 1.4, 1.5, 4.5, 5.1–5.5, 7.3, 9.5.
 
 import json
 import logging
-import os
 import time
 import uuid
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Request, HTTPException, Depends
+from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,9 +19,7 @@ from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.error_handler import (
     build_error_response,
     generate_correlation_id,
-    validation_error,
     provider_error,
-    internal_error,
 )
 from app.services.token_counter import count_request_tokens, extract_response_tokens
 from app.services.cost_calculator import calculate_request_cost
@@ -192,7 +189,7 @@ async def chat_completions(
 
         # Count input tokens (Requirement 9.1)
         with tracer.start_as_current_span("count_request_tokens"):
-            prompt_tokens = count_request_tokens(chat_request)
+            count_request_tokens(chat_request)
 
         # Route to provider using singleton engine (R2-2) or run Ensembler
         with tracer.start_as_current_span("provider_invoke") as provider_span:
@@ -342,7 +339,7 @@ async def _handle_streaming(
         model_used = chat_request.model
         
         try:
-            with tracer.start_as_current_span("provider_stream_invoke") as stream_span:
+            with tracer.start_as_current_span("provider_stream_invoke"):
                 stream_obj, decision = await _routing_engine.stream_request(
                     chat_request, request_id=request_id
                 )
@@ -350,6 +347,9 @@ async def _handle_streaming(
                 model_used = decision.resolved_model
                 
                 async for chunk in stream_obj:
+                    # The closing marker is sent once, below.
+                    if chunk.strip() == "data: [DONE]":
+                        continue
                     if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                         try:
                             data = json.loads(chunk[6:].strip())

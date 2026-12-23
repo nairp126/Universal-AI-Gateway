@@ -1,0 +1,6 @@
+# Lint for real errors only: syntax errors, undefined names, unused code.
+# Set explicitly so a new ruff release cannot change what CI checks.
+target-version = "py312"
+
+[lint]
+select = ["E4", "E7", "E9", "F"]

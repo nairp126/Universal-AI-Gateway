@@ -6,17 +6,14 @@ Uses FastAPI TestClient with mocked providers.
 
 import time
 import uuid
-from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from hypothesis import given, settings as h_settings, HealthCheck, strategies as st
 
-from app.schemas.chat import ChatRequest, ChatResponse, Choice, Message, Usage
+from app.schemas.chat import ChatResponse, Choice, Message, Usage
 from app.services.error_handler import (
     build_error_response,
-    ErrorResponse,
-    ERROR_TYPES,
 )
 
 

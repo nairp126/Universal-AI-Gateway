@@ -4,9 +4,8 @@ Tests token bucket logic, middleware, and property-based tests.
 All tests use mock Redis — no live Redis required.
 """
 
-import asyncio
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from hypothesis import given, settings as h_settings, HealthCheck, strategies as st
@@ -14,10 +13,6 @@ from hypothesis import given, settings as h_settings, HealthCheck, strategies as
 from app.services.rate_limiter import (
     TokenBucketRateLimiter,
     RateLimitResult,
-    DEFAULT_RPM,
-    DEFAULT_BURST,
-    DEFAULT_TENANT_RPM,
-    DEFAULT_GLOBAL_RPM,
 )
 
 

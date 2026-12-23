@@ -4,7 +4,7 @@ Analyzes incoming ChatRequest payloads to detect prompt injection attempts,
 jailbreaks, or unauthorized system prompt manipulations.
 """
 
-from typing import List, Tuple
+from typing import Tuple
 import re
 from app.schemas.chat import ChatRequest
 from app.core.logging import get_logger

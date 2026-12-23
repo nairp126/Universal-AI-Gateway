@@ -8,7 +8,7 @@ import logging.config
 import json
 import sys
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 import traceback
 import uuid
 

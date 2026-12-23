@@ -6,7 +6,6 @@ Supports Requirements 8.1–8.8.
 
 import logging
 import uuid
-from dataclasses import dataclass
 from typing import Optional
 
 from pydantic import BaseModel

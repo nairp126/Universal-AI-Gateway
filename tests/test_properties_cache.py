@@ -3,17 +3,13 @@ Hypothesis property tests for the caching system.
 Satisfies subtasks 6.4 (Property 8) and 6.5 (Property 9).
 """
 
-import sys
 import time
-from typing import List
 
-import pytest
 from hypothesis import given, settings, HealthCheck, strategies as st
 
 from app.schemas.chat import ChatRequest, Message
 from app.cache.cache_manager import (
     generate_cache_key,
-    CacheManager,
     CACHE_KEY_PREFIX,
     MAX_CACHE_ENTRY_BYTES,
 )

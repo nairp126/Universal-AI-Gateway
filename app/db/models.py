@@ -4,9 +4,7 @@ Supports Requirements 2.1, 2.6, 6.1, 6.2 for API key management and request logg
 """
 
 import uuid
-from datetime import datetime
 from decimal import Decimal
-from typing import Optional, List
 
 from sqlalchemy import (
     Column,

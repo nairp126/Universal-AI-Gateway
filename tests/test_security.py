@@ -2,12 +2,10 @@
 Tests for security hardening — brute force protection and security headers.
 """
 
-import time
 
-import pytest
 from hypothesis import given, settings as h_settings, HealthCheck, strategies as st
 
-from app.services.brute_force import BruteForceProtector, THRESHOLDS
+from app.services.brute_force import BruteForceProtector
 from app.middleware.security import SECURITY_HEADERS
 
 

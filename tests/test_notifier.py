@@ -7,7 +7,7 @@ import pytest
 import uuid
 from decimal import Decimal
 
-from app.services.notifier import Notifier, get_notifier
+from app.services.notifier import Notifier
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,6 @@ import typer
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
-from rich import print as rprint
 
 from sqlalchemy import select
 from app.db.database import db_manager
@@ -70,7 +69,7 @@ async def tenant_create(
         await session.commit()
         await session.refresh(new_tenant)
 
-        console.print(f"[bold green]Success![/bold green] Tenant created.")
+        console.print("[bold green]Success![/bold green] Tenant created.")
         console.print(f"  [bold]ID:[/bold] {new_tenant.id}")
         console.print(f"  [bold]Name:[/bold] {new_tenant.name}")
 

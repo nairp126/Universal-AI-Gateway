@@ -3,12 +3,9 @@ Integration tests — verifies full app wiring.
 """
 
 import logging
-import os
-from unittest.mock import patch
 
-import pytest
 
-from app.core.config import get_settings, Settings
+from app.core.config import get_settings
 from app.services.metrics import MetricsCollector
 from app.services.brute_force import BruteForceProtector
 from app.middleware.security import SECURITY_HEADERS
@@ -143,7 +140,6 @@ class TestLoggingWiring:
     def test_core_logging_json_formatter(self):
         """Requirement 15.8: Core logging must produce JSON."""
         from app.core.logging import JSONFormatter
-        import logging
         formatter = JSONFormatter()
         record = logging.LogRecord(
             name="test", level=logging.INFO, pathname="", lineno=0,

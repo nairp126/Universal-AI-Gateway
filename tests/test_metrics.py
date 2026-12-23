@@ -5,10 +5,9 @@ Tests for Prometheus metrics and structured logging.
 import json
 import logging
 
-import pytest
 
 from app.services.metrics import MetricsCollector
-from app.services.logging_config import JSONFormatter, configure_logging
+from app.services.logging_config import JSONFormatter
 
 
 # ===========================================================================

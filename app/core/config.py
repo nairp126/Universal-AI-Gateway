@@ -3,11 +3,10 @@ Core configuration module using Pydantic settings for environment-based configur
 Supports Requirements 11.1, 11.2 for configurable settings.
 """
 
-from typing import Optional, List, Dict, Any
+from typing import Optional, List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, field_validator
 from functools import lru_cache
-import os
 from dotenv import load_dotenv
 
 # Load .env file explicitly

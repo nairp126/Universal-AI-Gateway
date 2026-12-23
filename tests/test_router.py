@@ -5,7 +5,7 @@ All tests run in-memory — no external API calls.
 """
 
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from hypothesis import given, settings as h_settings, HealthCheck, strategies as st
@@ -17,7 +17,6 @@ from app.services.router import (
     RoutingDecision,
     DEFAULT_MODEL,
     FALLBACK_CHAINS,
-    PROVIDER_DEFAULT_MODELS,
 )
 
 

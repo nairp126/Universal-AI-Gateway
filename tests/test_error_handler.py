@@ -5,12 +5,9 @@ Covers error builders, response structure, and property tests.
 
 import uuid
 
-import pytest
 from hypothesis import given, settings as h_settings, HealthCheck, strategies as st
 
 from app.services.error_handler import (
-    ErrorResponse,
-    ErrorDetail,
     build_error_response,
     generate_correlation_id,
     get_status_code,

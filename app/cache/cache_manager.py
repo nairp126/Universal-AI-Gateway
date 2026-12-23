@@ -9,8 +9,6 @@ caching logic (key generation, TTL, size enforcement, bypass) on top.
 import hashlib
 import json
 import logging
-import sys
-import time
 from typing import Any, Dict, Optional
 import struct
 import uuid

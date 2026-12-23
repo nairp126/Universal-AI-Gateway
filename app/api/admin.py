@@ -7,18 +7,18 @@ Connected to real services: metrics, request logger, API key service.
 
 import logging
 import uuid
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 from fastapi import APIRouter, Query, Depends, HTTPException, Body
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select
 
 from app.services.metrics import metrics
 from app.services.request_logger import RequestLogger
 from app.services.api_key_service import get_api_key_service
 from app.api.dependencies import verify_admin_token
 from app.db.database import get_db
-from app.db.models import APIKey, Tenant
+from app.db.models import APIKey
 
 logger = logging.getLogger(__name__)
 

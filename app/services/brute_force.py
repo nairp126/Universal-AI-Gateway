@@ -6,7 +6,7 @@ Supports Requirement 13.6.
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict
 
 logger = logging.getLogger(__name__)

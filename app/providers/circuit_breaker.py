@@ -10,15 +10,13 @@ States:
 
 import time
 from enum import Enum
-from typing import Optional
 
 from app.core.logging import get_logger
 from app.services.notifier import get_notifier
 
-logger = get_logger(__name__)
-
-
 from app.cache.redis import redis_manager
+
+logger = get_logger(__name__)
 
 
 class CircuitState(str, Enum):

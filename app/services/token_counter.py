@@ -4,7 +4,7 @@ Supports Requirements 9.1, 9.2, 9.4.
 """
 
 import logging
-from typing import List, Optional
+from typing import List
 
 import tiktoken
 
