@@ -25,6 +25,10 @@ PROVIDERS = [
 @pytest.fixture(autouse=True)
 def _real_calls(monkeypatch):
     monkeypatch.setattr(get_settings(), "mock_llm", False)
+    providers = get_settings().providers
+    for name in ("openai_api_key", "anthropic_api_key", "google_api_key",
+                 "aws_access_key_id", "aws_secret_access_key"):
+        monkeypatch.setattr(providers, name, "test-key")
 
 
 def _adapter(cls, status, body):
@@ -39,16 +43,34 @@ def _adapter(cls, status, body):
     return provider, seen
 
 
+class _Other:
+    """A configured provider that is down, and records being called."""
+
+    def __init__(self, name, calls):
+        self.name, self.calls = name, calls
+
+    def is_configured(self):
+        return True
+
+    def _fail(self):
+        self.calls.append(self.name)
+        raise ProviderError("down", provider=self.name, status_code=503)
+
+    async def chat_completion(self, request):
+        self._fail()
+
+    async def stream_completion(self, request):
+        self._fail()
+        yield
+
+
 def _engine(monkeypatch, name, provider):
     monkeypatch.setenv("MOCK_LLM", "false")
     engine = RoutingEngine()
-    others = []
+    others = []  # providers that were actually called
 
     def get(wanted):
-        if wanted == name:
-            return provider
-        others.append(wanted)
-        return None
+        return provider if wanted == name else _Other(wanted, others)
 
     monkeypatch.setattr(engine, "get_provider", get)
     return engine, others

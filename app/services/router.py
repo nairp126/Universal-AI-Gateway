@@ -182,6 +182,21 @@ class RoutingEngine:
                 except Exception as e:
                     logger.warning("Error closing provider %s: %s", provider.provider_name, e)
 
+    def is_configured(self, provider_name: str) -> bool:
+        """Whether there are credentials to call this provider with."""
+        if get_settings().mock_llm or os.getenv("MOCK_LLM", "false").lower() == "true":
+            return True
+        check = getattr(self.get_provider(provider_name), "is_configured", None)
+        return check is None or check()
+
+    def _require_credentials(self, model: str, provider_name: str) -> None:
+        if not self.is_configured(provider_name):
+            raise ProviderError(
+                message=f"No credentials are configured for {provider_name}, which serves {model}",
+                provider=provider_name,
+                status_code=400,
+            )
+
     def resolve_provider(self, model: Optional[str]) -> tuple:
         """
         Determine which provider and model to use.
@@ -197,7 +212,13 @@ class RoutingEngine:
         """
         if not model or model == "auto":
             default = get_settings().providers.default_model
-            return default, get_provider_for_model(default), "default_model"
+            provider_name = get_provider_for_model(default)
+            if not self.is_configured(provider_name):
+                # "auto" means whichever provider there is a key for
+                for other in self.get_fallback_chain(provider_name):
+                    if self.is_configured(other):
+                        return PROVIDER_DEFAULT_MODELS[other], other, "default_model"
+            return default, provider_name, "default_model"
 
         provider_name = get_provider_for_model(model)
         if provider_name:
@@ -213,7 +234,7 @@ class RoutingEngine:
         fallbacks = [
             PROVIDER_DEFAULT_MODELS[name]
             for name in self.get_fallback_chain(provider_name)
-            if name in PROVIDER_DEFAULT_MODELS
+            if name in PROVIDER_DEFAULT_MODELS and self.is_configured(name)
         ]
         return [resolved] + [m for m in fallbacks if not allowed or m in allowed]
 
@@ -250,6 +271,7 @@ class RoutingEngine:
         routed_request = request.model_copy(update={"model": resolved_model})
 
         _reject_forced_tool(resolved_model, request, provider_name)
+        self._require_credentials(resolved_model, provider_name)
 
         decision = RoutingDecision(
             request_id=request_id,
@@ -292,7 +314,8 @@ class RoutingEngine:
             # Use the fallback provider's default model
             fb_model = PROVIDER_DEFAULT_MODELS.get(fb_provider_name)
             if not fb_model or (allowed and fb_model not in allowed) \
-                    or not _can_fall_back_to(fb_model, request):
+                    or not _can_fall_back_to(fb_model, request) \
+                    or not self.is_configured(fb_provider_name):
                 continue
 
             fb_request = request.model_copy(update={"model": fb_model})
@@ -366,6 +389,7 @@ class RoutingEngine:
         )
 
         _reject_forced_tool(resolved_model, request, provider_name)
+        self._require_credentials(resolved_model, provider_name)
 
         candidates = [(provider_name, resolved_model)] + [
             (name, PROVIDER_DEFAULT_MODELS[name])
@@ -373,6 +397,7 @@ class RoutingEngine:
             if name in PROVIDER_DEFAULT_MODELS
             and (not allowed or PROVIDER_DEFAULT_MODELS[name] in allowed)
             and _can_fall_back_to(PROVIDER_DEFAULT_MODELS[name], request)
+            and self.is_configured(name)
         ]
         for index, (name, model) in enumerate(candidates):
             provider = self.get_provider(name)

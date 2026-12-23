@@ -121,13 +121,11 @@ helm install --dry-run universal-gateway ./charts/gateway
 
 ### Core Kubernetes Components
 
-- **Deployment**: Horizontally scalable, stateless gateway pods.
-- **Service**: Internal ClusterIP load balancing.
-- **Ingress**: TLS termination and external routing.
-- **HPA**: Horizontal Pod Autoscaler for load-based scaling.
-- **NetworkPolicy**: Restricts inter-pod traffic.
-- **ConfigMap**: Non-sensitive environment variables.
-- **Secret**: API keys and database credentials.
+The chart creates a Deployment, Service, ServiceAccount, HPA, NetworkPolicy and a migration Job. You provide the `gateway-secrets` Secret, PostgreSQL, Redis, and any Ingress (which should terminate TLS).
+
+### Database connections
+
+Each worker process may open `DB_POOL_SIZE` + `DB_MAX_OVERFLOW` connections (20 by default), and a pod runs 4 workers: up to 80 per pod. PostgreSQL allows 100 in total by default, so with more than one replica lower these settings or raise `max_connections`.
 
 ### Manifest-Based (Legacy)
 

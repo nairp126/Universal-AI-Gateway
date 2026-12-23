@@ -116,6 +116,9 @@ class GoogleProvider(ProviderAdapter):
             timeout=httpx.Timeout(self._timeout),
         )
 
+    def is_configured(self) -> bool:
+        return bool(self._api_key)
+
     @property
     def provider_name(self) -> str:
         return "google"

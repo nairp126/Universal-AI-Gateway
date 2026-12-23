@@ -17,7 +17,7 @@ One OpenAI-compatible API in front of OpenAI, Anthropic, Google Gemini and AWS B
 - API keys for your users, with a daily spending limit per key and a monthly limit per tenant
 - Limits on requests per minute, and on which models a key may use
 - Fallback to another provider when one is down, including for streams that have not started
-- Exact-match and optional semantic caching, kept separate per tenant
+- Exact-match and optional semantic caching, kept separate per tenant. Semantic caching is off by default: it sends prompts to OpenAI to be embedded, and those calls are not counted against budgets.
 - Request log in PostgreSQL, Prometheus metrics, OpenTelemetry tracing
 
 ## Quick start
@@ -71,11 +71,11 @@ ADMIN_API_KEY=<a long random string>
 | Google | `gemini-3.8-flash`, `gemini-3.5-flash-lite` |
 | AWS Bedrock | `bedrock/claude-sonnet-5-6`, `bedrock/claude-haiku-5-5` |
 
-`auto` means the default model. Any other name is an error.
+`auto` means the default model (`DEFAULT_MODEL`), or another configured provider's model if there is no key for the default one. Any other name is an error.
 
 ## Spending limits
 
-- The most a request could cost is reserved **before** any provider is called, then corrected to the real cost, so parallel requests cannot pass a limit.
+- The most a request could cost is reserved **before** any provider is called, then corrected to the real cost, so parallel requests cannot slip past a limit. A call that times out may still be billed, so it is counted on top of the fallback that replaced it, which can take spending slightly over.
 - Without `max_tokens`, a request is capped at 16000 output tokens and reserves that much. Send a smaller value to fit under a small limit.
 - Key limits reset each day (UTC), tenant limits each month. Tenants default to $100; change one with `PUT /admin/tenants/{id}/budget` and `{"monthly_cost_limit": 25}`.
 - If Redis is unreachable, requests are refused, not run unchecked.

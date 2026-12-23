@@ -65,6 +65,9 @@ class OpenAIProvider(ProviderAdapter):
             },
         )
 
+    def is_configured(self) -> bool:
+        return bool(self._api_key)
+
     @property
     def provider_name(self) -> str:
         return "openai"

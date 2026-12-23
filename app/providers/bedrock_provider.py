@@ -128,6 +128,18 @@ class BedrockProvider(ProviderAdapter):
             headers={"Content-Type": "application/json"},
         )
 
+    def is_configured(self) -> bool:
+        """Explicit keys, or anything the AWS credential chain can find."""
+        if self._aws_access_key and self._aws_secret_key:
+            return True
+        if self._chain_credentials is None:
+            try:
+                self._chain_credentials = botocore.session.get_session().get_credentials() or False
+            except Exception as exc:
+                logger.warning("Could not look for AWS credentials: %s", exc)
+                self._chain_credentials = False
+        return bool(self._chain_credentials)
+
     @property
     def provider_name(self) -> str:
         return "bedrock"
