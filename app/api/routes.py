@@ -59,6 +59,7 @@ _budget_manager = BudgetManager()
 
 async def close_router_clients():
     """Close HTTP clients initialized in the router."""
+    await _ensembler.wait_for_background()  # they still need the clients
     if _routing_engine:
         await _routing_engine.close_clients()
     try:
@@ -347,7 +348,8 @@ async def chat_completions(
             )
 
         # Store in cache
-        if cache_key:
+        # A stand-in's answer is not cached under the model that was asked for
+        if cache_key and not decision.fallback_attempted:
             await _cache.set(cache_key, response, request=chat_request, namespace=namespace)
 
         response_data = response.model_dump()

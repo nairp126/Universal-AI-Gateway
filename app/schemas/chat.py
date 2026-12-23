@@ -7,7 +7,7 @@ import json
 from decimal import Decimal
 from typing import Optional, List, Dict, Any, Literal, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
 from app.providers.content import images_of, parse_data_url
 
@@ -38,17 +38,8 @@ class ImagePart(BaseModel):
 
 class FunctionCall(BaseModel):
     name: str
+    # Not validated here: a model cut off by max_tokens returns partial JSON
     arguments: str = "{}"
-
-    @field_validator("arguments")
-    @classmethod
-    def json_object(cls, value):
-        try:
-            if value and not isinstance(json.loads(value), dict):
-                raise ValueError
-        except ValueError:
-            raise ValueError("arguments must be a JSON object") from None
-        return value
 
 
 class ToolCall(BaseModel):
@@ -97,7 +88,10 @@ class ChatRequest(BaseModel):
     model: str = Field(..., description="Model identifier (e.g. gpt-6.2-sol, claude-sonnet-5-6)")
     messages: List[Message] = Field(..., description="Conversation messages")
     temperature: Optional[float] = Field(0.7, ge=0.0, le=2.0, description="Sampling temperature")
-    max_tokens: Optional[int] = Field(None, ge=1, le=1_000_000)
+    max_tokens: Optional[int] = Field(
+        None, ge=1, le=1_000_000,
+        validation_alias=AliasChoices("max_tokens", "max_completion_tokens"),
+    )
     top_p: Optional[float] = Field(None, ge=0.0, le=1.0, description="Nucleus sampling")
     stream: Optional[bool] = Field(False, description="Enable streaming response")
     stop: Optional[List[str]] = Field(None, description="Stop sequences")
@@ -108,6 +102,17 @@ class ChatRequest(BaseModel):
     ensemble_models: Optional[List[str]] = Field(None, max_length=5)
     tools: Optional[List[Tool]] = Field(None, max_length=128)
     tool_choice: Union[Literal["none", "auto", "required"], Dict[str, Any], None] = None
+
+    @model_validator(mode="after")
+    def complete_arguments(self):
+        for message in self.messages:
+            for call in message.tool_calls or []:
+                try:
+                    if call.function.arguments and not isinstance(json.loads(call.function.arguments), dict):
+                        raise ValueError
+                except ValueError:
+                    raise ValueError("tool call arguments must be a JSON object") from None
+        return self
 
     @field_validator("tool_choice")
     @classmethod

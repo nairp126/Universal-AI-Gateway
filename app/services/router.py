@@ -16,6 +16,7 @@ from collections import deque
 
 import httpx
 
+from app.providers.content import unpack_signature
 from app.providers.base import (
     ProviderAdapter,
     ProviderError,
@@ -34,6 +35,34 @@ logger = logging.getLogger(__name__)
 
 # Provider responses that mean the request itself is wrong
 _CLIENT_ERRORS = {400, 413, 422}
+
+
+# These answer 400 to a tool_choice that forces a tool call
+_NO_FORCED_TOOLS = {"claude-opus-5-6", "claude-sonnet-5-6", "bedrock/claude-sonnet-5-6"}
+
+
+def _forced_tool_refused(model: str, request: ChatRequest) -> bool:
+    forced = request.tool_choice == "required" or isinstance(request.tool_choice, dict)
+    return forced and bool(request.tools) and model in _NO_FORCED_TOOLS
+
+
+def _can_fall_back_to(model: str, request: ChatRequest) -> bool:
+    if _forced_tool_refused(model, request):
+        return False
+    # Gemini wants back the signature it put on each tool call, and calls made by
+    # another model have none
+    if model.startswith("gemini"):
+        return all(unpack_signature(c.id) for m in request.messages for c in m.tool_calls or [])
+    return True
+
+
+def _reject_forced_tool(model: str, request: ChatRequest, provider: str) -> None:
+    if _forced_tool_refused(model, request):
+        raise ProviderError(
+            message=f"{model} cannot be forced to call a tool. Use tool_choice 'auto' or another model.",
+            provider=provider,
+            status_code=400,
+        )
 
 
 class UnknownModelError(ValueError):
@@ -220,6 +249,8 @@ class RoutingEngine:
         # Build the request with the resolved model
         routed_request = request.model_copy(update={"model": resolved_model})
 
+        _reject_forced_tool(resolved_model, request, provider_name)
+
         decision = RoutingDecision(
             request_id=request_id,
             original_model=request.model or "",
@@ -260,7 +291,8 @@ class RoutingEngine:
 
             # Use the fallback provider's default model
             fb_model = PROVIDER_DEFAULT_MODELS.get(fb_provider_name)
-            if not fb_model or (allowed and fb_model not in allowed):
+            if not fb_model or (allowed and fb_model not in allowed) \
+                    or not _can_fall_back_to(fb_model, request):
                 continue
 
             fb_request = request.model_copy(update={"model": fb_model})
@@ -333,11 +365,14 @@ class RoutingEngine:
             reason=reason,
         )
 
+        _reject_forced_tool(resolved_model, request, provider_name)
+
         candidates = [(provider_name, resolved_model)] + [
             (name, PROVIDER_DEFAULT_MODELS[name])
             for name in self.get_fallback_chain(provider_name)
             if name in PROVIDER_DEFAULT_MODELS
             and (not allowed or PROVIDER_DEFAULT_MODELS[name] in allowed)
+            and _can_fall_back_to(PROVIDER_DEFAULT_MODELS[name], request)
         ]
         for index, (name, model) in enumerate(candidates):
             provider = self.get_provider(name)
@@ -353,7 +388,7 @@ class RoutingEngine:
                 first = await anext(stream, None)
             except (ProviderError, httpx.HTTPError) as exc:
                 logger.warning("Provider %s could not start a stream for %s: %s", name, model, exc)
-                if getattr(exc, "status_code", None) in _CLIENT_ERRORS:
+                if not index and getattr(exc, "status_code", None) in _CLIENT_ERRORS:
                     raise  # another provider would reject it too
                 decision.error = str(exc)
                 if isinstance(exc, (ProviderTimeoutError, httpx.ReadTimeout)):

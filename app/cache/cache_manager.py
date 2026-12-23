@@ -31,9 +31,15 @@ DEFAULT_TTL_SECONDS = 86_400
 CACHE_KEY_PREFIX = "cache:exact:"
 
 
+def _ensemble(request: ChatRequest) -> str:
+    return json.dumps([request.ensemble_strategy, request.ensemble_models])
+
+
 def _scope(request: ChatRequest, namespace: str) -> str:
     """Tag for the semantic cache: entries only match within one tenant and model."""
-    raw = "|".join([namespace, request.model, str(request.max_tokens), json.dumps(request.stop)])
+    raw = "|".join(
+        [namespace, request.model, str(request.max_tokens), json.dumps(request.stop), _ensemble(request)]
+    )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -68,6 +74,7 @@ def generate_cache_key(request: ChatRequest, namespace: str = "") -> str:
         namespace,  # one tenant never sees another's responses
         json.dumps([t.model_dump() for t in request.tools or []], sort_keys=True),
         json.dumps(request.tool_choice, sort_keys=True),
+        _ensemble(request),
     ]
 
     raw = "|".join(key_components)

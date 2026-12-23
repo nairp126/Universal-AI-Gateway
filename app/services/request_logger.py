@@ -238,7 +238,8 @@ class RequestLogger:
                 's3',
                 region_name=settings.providers.aws_region,
                 aws_access_key_id=settings.providers.aws_access_key_id,
-                aws_secret_access_key=settings.providers.aws_secret_access_key
+                aws_secret_access_key=settings.providers.aws_secret_access_key,
+                aws_session_token=settings.providers.aws_session_token,
             )
             
             # Create JSONL content

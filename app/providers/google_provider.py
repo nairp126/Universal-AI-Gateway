@@ -51,6 +51,16 @@ FINISH_REASONS = {
 }
 
 
+# Finish reasons meaning no usable answer was produced
+_UNUSABLE = {"MALFORMED_FUNCTION_CALL", "MISSING_THOUGHT_SIGNATURE"}
+
+
+def _check_usable(reason) -> None:
+    if reason in _UNUSABLE:
+        # 422: retrying or failing over would only bill the same request again
+        raise ProviderError(message=f"Gemini could not answer: {reason}", provider="google", status_code=422)
+
+
 def _parts(message, call_names: dict) -> list:
     """One gateway message as Gemini parts."""
     if message.role == "tool":
@@ -181,6 +191,7 @@ class GoogleProvider(ProviderAdapter):
             )
 
         candidate = candidates[0]
+        _check_usable(candidate.get("finishReason"))
         content = candidate.get("content", {})
         parts = content.get("parts", [])
         text = "".join([p.get("text", "") for p in parts if not p.get("thought")])
@@ -299,13 +310,19 @@ class GoogleProvider(ProviderAdapter):
                     await resp.aread()  # the error body is needed below
                 self._handle_error_response(resp)
                 await self._circuit.record_success()
-                yield chunks.role()
+                started = False
                 async for event in iter_sse_data(resp):
                     if "error" in event:
                         raise ProviderError(
                             message=f"Gemini stream error: {event['error'].get('message')}",
                             provider=self.provider_name,
                         )
+                    for candidate in event.get("candidates", [])[:1]:
+                        _check_usable(candidate.get("finishReason"))
+                    if not started:
+                        # Held back until an event is good, so a failure can still fail over
+                        started = True
+                        yield chunks.role()
                     usage = event.get("usageMetadata") or usage
                     for candidate in event.get("candidates", [])[:1]:
                         parts = candidate.get("content", {}).get("parts", [])
