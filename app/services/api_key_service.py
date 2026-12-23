@@ -40,6 +40,7 @@ class APIKeyService:
     def __init__(self):
         settings = get_settings()
         self._verified: set = set()
+        self._verifying = asyncio.Lock()
         self._hasher = PasswordHasher(
             time_cost=settings.security.argon2_time_cost,
             memory_cost=settings.security.argon2_memory_cost,
@@ -86,11 +87,15 @@ class APIKeyService:
         proof = hashlib.sha256(f"{raw_key}|{key_hash}".encode()).digest()
         if proof in self._verified:
             return True
-        if not await asyncio.to_thread(self.verify_api_key, raw_key, key_hash):
-            return False
-        if len(self._verified) >= _VERIFIED_LIMIT:
-            self._verified.clear()
-        self._verified.add(proof)
+        # One at a time: each check takes 64 MB, and a new key arrives in bursts
+        async with self._verifying:
+            if proof in self._verified:
+                return True
+            if not await asyncio.to_thread(self.verify_api_key, raw_key, key_hash):
+                return False
+            if len(self._verified) >= _VERIFIED_LIMIT:
+                self._verified.clear()
+            self._verified.add(proof)
         return True
 
     def verify_api_key(self, raw_key: str, key_hash: str) -> bool:

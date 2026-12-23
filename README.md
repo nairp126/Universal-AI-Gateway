@@ -97,7 +97,7 @@ Put it behind TLS, change the database and Redis passwords, and do not publish p
 
 ## Load
 
-One machine (4 CPUs, Docker Desktop, 4 workers, instant stub upstream) served 9,000 requests, 50 at a time, without errors at 20 to 32 requests per second, alongside the database and Redis. That measures the gateway's overhead on a laptop, not real-world capacity.
+One machine (4 CPUs, Docker Desktop, 4 workers, instant stub upstream) served 12,000 requests, 50 at a time, without errors at 70 to 144 requests per second, alongside the database and Redis. The gateway's memory settled at about 690 MiB. That measures the gateway's overhead on a laptop, not real-world capacity. The request log table is never pruned, so plan your own retention.
 
 ## Documentation
 

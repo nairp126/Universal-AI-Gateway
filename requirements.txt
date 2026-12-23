@@ -9,7 +9,7 @@ asyncpg>=0.29.0
 alembic==1.12.1
 
 # Redis
-redis[hiredis]==5.0.1
+redis[hiredis]>=5.2,<7
 
 # Configuration and validation
 pydantic>=2.7.0

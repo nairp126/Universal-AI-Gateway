@@ -60,8 +60,9 @@ class Tenant(Base):
     )
 
     # Relationships
-    api_keys = relationship("APIKey", back_populates="tenant", lazy="selectin")
-    request_logs = relationship("RequestLog", back_populates="tenant", lazy="selectin")
+    # Never loaded with the row: the log table grows with every request
+    api_keys = relationship("APIKey", back_populates="tenant", lazy="raise", passive_deletes=True)
+    request_logs = relationship("RequestLog", back_populates="tenant", lazy="raise", passive_deletes=True)
 
     def __repr__(self) -> str:
         return f"<Tenant(id={self.id}, name='{self.name}', active={self.is_active})>"
@@ -143,7 +144,7 @@ class APIKey(Base):
 
     # Relationships
     tenant = relationship("Tenant", back_populates="api_keys")
-    request_logs = relationship("RequestLog", back_populates="api_key", lazy="selectin")
+    request_logs = relationship("RequestLog", back_populates="api_key", lazy="raise", passive_deletes=True)
 
     def __repr__(self) -> str:
         return (
