@@ -4,6 +4,8 @@ Supports Requirements 2.1 (key generation), 2.2 (validation),
 2.6 (Argon2 hashing), and 13.5 (secure storage).
 """
 
+import asyncio
+import hashlib
 import secrets
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -22,6 +24,8 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 
+_VERIFIED_LIMIT = 10_000
+
 class APIKeyService:
     """
     Service for generating, hashing, and validating API keys.
@@ -35,6 +39,7 @@ class APIKeyService:
 
     def __init__(self):
         settings = get_settings()
+        self._verified: set = set()
         self._hasher = PasswordHasher(
             time_cost=settings.security.argon2_time_cost,
             memory_cost=settings.security.argon2_memory_cost,
@@ -69,6 +74,24 @@ class APIKeyService:
             The Argon2 hash string (includes salt, params, and hash).
         """
         return self._hasher.hash(raw_key)
+
+    async def verify_api_key_cached(self, raw_key: str, key_hash: str) -> bool:
+        """
+        verify_api_key, remembering successes.
+
+        Argon2 is deliberately slow, too slow to repeat on every request. The
+        key's database row is still read each time, so revoking or rotating a
+        key takes effect at once.
+        """
+        proof = hashlib.sha256(f"{raw_key}|{key_hash}".encode()).digest()
+        if proof in self._verified:
+            return True
+        if not await asyncio.to_thread(self.verify_api_key, raw_key, key_hash):
+            return False
+        if len(self._verified) >= _VERIFIED_LIMIT:
+            self._verified.clear()
+        self._verified.add(proof)
+        return True
 
     def verify_api_key(self, raw_key: str, key_hash: str) -> bool:
         """

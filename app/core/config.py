@@ -21,8 +21,8 @@ class DatabaseSettings(BaseSettings):
     name: str = Field(default="llm_gateway", validation_alias="DB_NAME")
     user: str = Field(default="postgres", validation_alias="DB_USER")
     password: str = Field(default="", validation_alias="DB_PASSWORD")
-    pool_size: int = Field(default=20, validation_alias="DB_POOL_SIZE")
-    max_overflow: int = Field(default=30, validation_alias="DB_MAX_OVERFLOW")
+    pool_size: int = Field(default=10, validation_alias="DB_POOL_SIZE")
+    max_overflow: int = Field(default=10, validation_alias="DB_MAX_OVERFLOW")
     pool_timeout: int = Field(default=30, validation_alias="DB_POOL_TIMEOUT")
     
     @property
@@ -38,7 +38,7 @@ class RedisSettings(BaseSettings):
     port: int = Field(default=6379, validation_alias="REDIS_PORT")
     password: Optional[str] = Field(default=None, validation_alias="REDIS_PASSWORD")
     db: int = Field(default=0, validation_alias="REDIS_DB")
-    pool_size: int = Field(default=20, validation_alias="REDIS_POOL_SIZE")
+    pool_size: int = Field(default=50, validation_alias="REDIS_POOL_SIZE")
     socket_timeout: int = Field(default=5, validation_alias="REDIS_SOCKET_TIMEOUT")
     socket_connect_timeout: int = Field(default=5, validation_alias="REDIS_SOCKET_CONNECT_TIMEOUT")
     
@@ -103,6 +103,7 @@ class RateLimitSettings(BaseSettings):
     default_requests_per_minute: int = Field(default=60, validation_alias="DEFAULT_REQUESTS_PER_MINUTE")
     global_requests_per_second: int = Field(default=1000, validation_alias="GLOBAL_REQUESTS_PER_SECOND")
     burst_allowance: int = Field(default=10, validation_alias="BURST_ALLOWANCE")
+    tenant_requests_per_minute: int = Field(default=600, validation_alias="TENANT_REQUESTS_PER_MINUTE")
 
 
 class BudgetSettings(BaseSettings):

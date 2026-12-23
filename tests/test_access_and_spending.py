@@ -97,3 +97,22 @@ async def test_oversized_requests_are_refused(monkeypatch):
     monkeypatch.setattr(get_settings().security, "max_request_bytes", 200)
     response = await _post(model="gpt-6-luna", messages=[{"role": "user", "content": "x" * 500}])
     assert response.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_a_key_is_hashed_once_and_a_wrong_key_still_fails(monkeypatch):
+    from app.services.api_key_service import get_api_key_service
+
+    service = get_api_key_service()
+    raw = service.generate_api_key()
+    stored = service.hash_api_key(raw)
+    calls = []
+    verify = service.verify_api_key
+    monkeypatch.setattr(service, "verify_api_key", lambda *a: calls.append(a) or verify(*a))
+
+    assert await service.verify_api_key_cached(raw, stored)
+    assert await service.verify_api_key_cached(raw, stored)
+    assert len(calls) == 1
+    assert not await service.verify_api_key_cached(raw + "x", stored)
+    # a rotated hash is checked afresh
+    assert not await service.verify_api_key_cached(raw, service.hash_api_key("another"))

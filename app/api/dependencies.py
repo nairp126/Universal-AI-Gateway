@@ -10,6 +10,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.db.database import get_db
 from app.db.models import APIKey, Tenant
 from app.services.rate_limiter import TokenBucketRateLimiter
@@ -79,7 +80,7 @@ async def authenticate_api_key(
 
     # Verify the raw key against each candidate's hash
     for api_key in candidates:
-        if api_key_service.verify_api_key(raw_key, api_key.key_hash):
+        if await api_key_service.verify_api_key_cached(raw_key, api_key.key_hash):
             # Check if key has expired
             if api_key.expires_at is not None:
                 from datetime import datetime, timezone
@@ -115,6 +116,8 @@ async def authenticate_api_key(
             request.state.daily_cost_limit = api_key.daily_cost_limit
             request.state.allowed_models = api_key.allowed_models
             request.state.monthly_cost_limit = getattr(tenant, "monthly_cost_limit", None)
+            # Hand the database connection back: the provider call may take minutes
+            await db.commit()
             
             return api_key
         else:
@@ -199,18 +202,22 @@ async def enforce_rate_limits(request: Request) -> None:
     if not api_key_id:
         return
 
+    limits = get_settings().rate_limit
     result = await _rate_limiter.check_rate_limit(
         api_key_id=api_key_id,
-        rate_per_minute=getattr(request.state, "rate_limit_per_minute", None) or 60,
+        rate_per_minute=getattr(request.state, "rate_limit_per_minute", None) or limits.default_requests_per_minute,
+        burst=limits.burst_allowance,
     )
     request.state.rate_limit = result
     scope = "per-key"
 
     tenant_id = getattr(request.state, "tenant_id", None)
     if result.allowed and tenant_id:
-        result, scope = await _rate_limiter.check_tenant_limit(tenant_id), "per-tenant"
+        result = await _rate_limiter.check_tenant_limit(tenant_id, limits.tenant_requests_per_minute)
+        scope = "per-tenant"
     if result.allowed:
-        result, scope = await _rate_limiter.check_global_limit(), "global"
+        result = await _rate_limiter.check_global_limit(limits.global_requests_per_second * 60)
+        scope = "global"
 
     if not result.allowed:
         retry_after = result.retry_after or 1

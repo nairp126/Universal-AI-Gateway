@@ -6,7 +6,7 @@ Supports Requirements 14.2, 14.4 for cache connectivity and connection pooling.
 from typing import Optional, Any
 import json
 import logging
-from redis.asyncio import Redis, ConnectionPool
+from redis.asyncio import Redis, BlockingConnectionPool, ConnectionPool
 from redis.exceptions import RedisError
 
 from app.core.config import get_settings
@@ -25,7 +25,9 @@ class RedisManager:
     def create_pool(self) -> ConnectionPool:
         """Create Redis connection pool"""
         if self._pool is None:
-            self._pool = ConnectionPool(
+            # Blocking: under load a request waits for a connection instead of failing
+            self._pool = BlockingConnectionPool(
+                timeout=self._settings.redis.socket_timeout,
                 host=self._settings.redis.host,
                 port=self._settings.redis.port,
                 password=self._settings.redis.password,
